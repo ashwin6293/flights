@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="warm">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Family Flights</title>
+<meta name="description" content="Track the whole family's flights in one place.">
+<meta name="theme-color" content="#FFF7EE">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Flights">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23C2410C'/%3E%3Cpath transform='translate(3 3) scale(.75)' d='M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z' fill='%23FFF7EE'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+/*CSS*/
+</style>
+<script>
+  try { document.documentElement.dataset.theme = localStorage.getItem('ff_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm'); } catch (e) {}
+</script>
+</head>
+<body>
+<div id="app"><div class="center"><p class="muted">Loading…</p></div></div>
+<nav class="bottom" id="nav" hidden></nav>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="file-input" accept="image/*" hidden>
+<script src="vendor/leaflet.js"></script>
+<script type="module">
+//JS
+</script>
+</body>
+</html>
