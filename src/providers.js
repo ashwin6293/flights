@@ -139,10 +139,63 @@ export async function aviationstack(ident, date, key) {
   out.gate_out = f.departure?.gate || null; out.terminal_out = f.departure?.terminal || null;
   out.gate_in = f.arrival?.gate || null; out.terminal_in = f.arrival?.terminal || null; out.baggage = f.arrival?.baggage || null;
   out.aircraft = f.aircraft?.iata || null;
+  out.ident_icao = f.flight?.icao || null;
+  if (f.live && f.live.latitude != null) {
+    out.position = { lat: f.live.latitude, lon: f.live.longitude, heading: Math.round(f.live.direction || 0), alt: Math.round((f.live.altitude || 0) * 3.281),
+      speed: Math.round(f.live.speed_horizontal || 0), at: f.live.updated ? new Date(f.live.updated).toISOString() : new Date().toISOString(), fresh: true };
+  }
   const st = f.flight_status;
   out.status = st === 'cancelled' ? 'cancelled' : st === 'diverted' ? 'diverted' : st === 'landed' ? 'landed' : st === 'active' ? 'departed' : 'scheduled';
   if (f.departure?.delay && out.sched_out && !out.est_out) out.est_out = new Date(Date.parse(out.sched_out) + f.departure.delay * 60000).toISOString();
   return { found: true, data: out };
+}
+
+// ---------- Live position (free, no key) ----------
+// IATA airline code -> ICAO code, to build the radio callsign (6E2134 -> IGO2134).
+const AIRLINE_ICAO = {
+  '6E': 'IGO', AI: 'AIC', IX: 'AXB', UK: 'VTI', SG: 'SEJ', QP: 'AKJ', I5: 'IAD', '9I': 'LLR', G8: 'GOW', S5: 'SNJ',
+  EK: 'UAE', EY: 'ETD', QR: 'QTR', FZ: 'FDB', G9: 'ABY', WY: 'OMA', GF: 'GFA', SV: 'SVA', KU: 'KAC', SQ: 'SIA', TR: 'TGW',
+  MH: 'MAS', AK: 'AXM', TG: 'THA', CX: 'CPA', BA: 'BAW', VS: 'VIR', LH: 'DLH', LX: 'SWR', AF: 'AFR', KL: 'KLM', TK: 'THY',
+  UA: 'UAL', AA: 'AAL', DL: 'DAL', AC: 'ACA', QF: 'QFA', NZ: 'ANZ', JL: 'JAL', NH: 'ANA', KE: 'KAL', UL: 'ALK', BG: 'BBC',
+  VN: 'HVN', ET: 'ETH', MS: 'MSR', J9: 'JZR', XY: 'KNE', OV: 'OMS', '3L': 'ADY', PK: 'PIA', AY: 'FIN', SK: 'SAS', LO: 'LOT',
+};
+export function callsignFor(ident) {
+  const m = String(ident).match(/^([A-Z0-9]{2}|[A-Z]{3})(\d+[A-Z]?)$/);
+  if (!m) return null;
+  if (m[1].length === 3) return m[1] + m[2];
+  return AIRLINE_ICAO[m[1]] ? AIRLINE_ICAO[m[1]] + m[2] : null;
+}
+
+// Community ADS-B networks (free, no key). Tries each until one answers.
+const ADSB_SOURCES = [
+  (cs) => `https://opendata.adsb.fi/api/v2/callsign/${cs}`,
+  (cs) => `https://api.airplanes.live/v2/callsign/${cs}`,
+  (cs) => `https://api.adsb.lol/v2/callsign/${cs}`,
+];
+export async function adsbPosition(callsign) {
+  const cs = encodeURIComponent(String(callsign).toUpperCase());
+  for (const src of ADSB_SOURCES) {
+    let data;
+    try {
+      const res = await fetch(src(cs));
+      if (!res.ok) continue;
+      data = await res.json();
+    } catch {
+      continue; // blocked or offline: try the next network
+    }
+    const ac = (data.ac || data.aircraft || []).find((a) => typeof a.lat === 'number');
+    if (!ac) return null; // network answered: plane not visible right now
+    const onGround = ac.alt_baro === 'ground';
+    const seen = Number(ac.seen_pos ?? ac.seen ?? 0);
+    return {
+      lat: ac.lat, lon: ac.lon, onGround,
+      alt: onGround ? 0 : Math.round(Number(ac.alt_baro || ac.alt_geom || 0)),
+      speed: Math.round(Number(ac.gs || 0) * 1.852),
+      heading: ac.track != null ? Math.round(ac.track) : ac.true_heading != null ? Math.round(ac.true_heading) : null,
+      at: new Date(Date.now() - seen * 1000).toISOString(), fresh: seen < 600,
+    };
+  }
+  return null;
 }
 
 // ---------- Demo data ----------

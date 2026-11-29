@@ -8,19 +8,20 @@ A shared family flight tracker that is just a web page. No server and no card de
 |---|---|---|
 | GitHub account | Hosting the page (GitHub Pages) | Unlimited for a public repo |
 | Firebase project (Spark plan) | Sharing the family's flights between phones | 50,000 reads and 20,000 writes a day |
-| AirLabs key | Route, times, status, live plane position | 1,000 lookups a month |
-| Aviationstack key (optional) | Delays, gate, terminal, baggage belt | 100 lookups a month |
+| Aviationstack key | Route, times, delays, gate, terminal, baggage belt | 100 lookups a month |
+| Live plane position | adsb.fi / airplanes.live / adsb.lol: free, **no key or sign-up** | Unlimited (about every 5 min per flight) |
+| AirLabs key (optional) | Only if you already have one (new sign-ups are on a waiting list) | 1,000 lookups a month |
 
 Want to look around first? Open the page and tap **Try the demo**. It needs no keys or accounts.
 
 ---
 
-## 1. Get the free flight data keys
+## 1. Get the free flight data key
 
-1. **AirLabs** (needed): sign up at https://airlabs.co/signup. Your API key is on the dashboard.
-2. **Aviationstack** (optional, adds delays and gates): sign up for the Free plan at https://aviationstack.com and copy your access key.
+1. Go to https://aviationstack.com/signup/free and choose the **Free** plan (100 requests a month). Fill in name, email and password. No card is needed.
+2. Confirm your email, log in, and copy the **API Access Key** from the dashboard.
 
-Keep both keys handy. You'll paste them into the app in step 5.
+Keep it handy; you'll paste it into the app in step 5. Live plane positions need no key at all.
 
 ## 2. Create the family space (Firebase, about 5 minutes)
 
@@ -63,7 +64,7 @@ You stay on the free **Spark** plan. Firebase never asks for a card unless you c
 
 ## 5. Add the keys and share
 
-1. Tap the gear (Settings). Paste the **AirLabs** key, and the **Aviationstack** key if you have one. Tap **Save keys**. The keys are saved for the whole family, so nobody else has to do this.
+1. Tap the gear (Settings). Paste the **Aviationstack** key and tap **Save keys**. It's saved for the whole family, so nobody else has to do this.
 2. Under **Share with the family**, tap **Share link** and send it on WhatsApp. Anyone who opens it joins your family space.
 
 ## 6. On each phone
@@ -77,9 +78,10 @@ You stay on the free **Spark** plan. Firebase never asks for a card unless you c
 ## How it works, and what to expect
 
 - **Adding flights:** enter the flight number, date and who's travelling, or **Scan** or **Upload** a boarding pass. Flights can be added any time ahead.
-- **When times appear:** the free AirLabs plan only knows today's and tomorrow's flights. Flights further ahead show "Times appear the day before travel" until then.
-- **How often it checks** (only while someone in the family has the app open): every 2 hours the day before, every 20 minutes in the last 4 hours before take-off, and every 10 minutes in the air. Each check is shared, so one phone's lookup updates everyone. The app stops at 900 AirLabs and 90 Aviationstack lookups a month, so you never go over the free limits. That's roughly 35 flights a month.
-- **Delays and gates:** the free AirLabs plan gives route, scheduled times, status and live position. Delays, gates, terminals and baggage belts come from Aviationstack, if you added that key. It's checked about every 90 minutes on the travel day, plus once after landing.
+- **When times appear:** the free Aviationstack plan only knows flights around the current day, so trips further ahead show "Times appear on the day of travel" until then.
+- **How lookups are spent (100 a month):** each flight uses about **5**: one on the travel day to find it, then 4 hours and 90 minutes before take-off, just before take-off, and once after landing (for the baggage belt). That's roughly **18-20 flights a month**. The app stops at 95 so you never go over. Lookups are shared, so one phone's check updates everyone.
+- **Live position, take-off and landing** come from free community aircraft-tracking networks every 5 minutes while the plane is in the air. They cost nothing and don't use lookups.
+- **"Check now"** on a flight page uses one lookup. Use it sparingly.
 - **Alerts:** delays, gate changes, take-off and landing pop up on phones that have the app open or in the background. With no server, nobody gets alerts while every family member's app is fully closed. Opening the app shows anything that changed.
 - **Times** are shown in IST, with local time added for airports outside India.
 - **"Over Rajasthan, India"** is worked out on the phone from the bundled map data in `data/geo.json`, so it uses no lookups.
@@ -88,7 +90,7 @@ You stay on the free **Spark** plan. Firebase never asks for a card unless you c
 
 Open the flight and look at the message under the times.
 
-- **"Your browser blocked the AirLabs request"**: some services don't allow requests straight from a web page. Fix it with a free Cloudflare Worker (no card needed):
+- **"Could not reach the flight data service"**: check the Aviationstack key in Settings. If you're using an AirLabs key and see **"Your browser blocked the AirLabs request"**, some services don't allow requests straight from a web page. Fix it with a free Cloudflare Worker (no card needed):
   1. Sign up at https://dash.cloudflare.com, then go to **Workers & Pages → Create → Create Worker** and click **Deploy**.
   2. Click **Edit code**, replace it with the code below, and click **Deploy**:
      ```js
@@ -103,7 +105,8 @@ Open the flight and look at the message under the times.
      ```
   3. Copy the worker's address (like `https://xyz.your-name.workers.dev`). In the app, go to Settings → *Advanced: proxy address*, paste it, and tap **Save keys**.
 - **"Couldn't find … yet"**: check the flight number and date. Some codeshare numbers aren't tracked, so use the number of the airline that operates the flight.
-- **"Monthly free lookups used up"**: lookups reset on the 1st of the month.
+- **"Monthly free lookups used up"**: lookups reset on the 1st of the month. Live positions keep working.
+- **No plane on the map while it should be flying**: the free tracking networks may not see it yet, especially over the sea. It appears once a receiver picks it up.
 
 ## Privacy
 

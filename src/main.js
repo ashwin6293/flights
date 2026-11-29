@@ -6,7 +6,7 @@ const $toast = document.getElementById('toast');
 const $file = document.getElementById('file-input');
 const IST = 'Asia/Kolkata';
 const AIRLABS_MONTHLY_CAP = 900;   // free plan is 1,000; keep a margin
-const AVS_MONTHLY_CAP = 90;        // free plan is 100
+const AVS_MONTHLY_CAP = 95;        // free plan is 100
 const ALERT_KINDS = ['time', 'gate', 'takeoff', 'landed', 'cancelled', 'diverted', 'baggage'];
 
 const ls = {
@@ -142,7 +142,7 @@ function vm(f) {
   else if (depKey > today || (f.status === 'pending' && f.flight_date >= today)) group = depKey === today ? 'today' : 'upcoming';
 
   const daysAway = Math.round((Date.parse(f.flight_date) - Date.parse(today)) / 864e5);
-  const waitNote = f.lookup_note || (daysAway > 1 ? 'Times appear the day before travel' : 'Looking up times…');
+  const waitNote = f.lookup_note || (daysAway >= 1 ? 'Times appear on the day of travel' : 'Looking up times…');
 
   return {
     f, id: f.id, code: pretty(f.ident), airline: f.airline || '', o: f.origin || '???', d: f.dest || '???', oCity, dCity, oTz, dTz,
@@ -161,31 +161,54 @@ function matchesFilter(v) {
 }
 
 // ---------------- refreshing flight data ----------------
+// Two kinds of lookups:
+//   Schedule/status (Aviationstack, 100 free a month, or AirLabs if you have it):
+//     used sparingly at fixed moments around each flight.
+//   Live position (adsb.fi / airplanes.live / adsb.lol): free, no key, every 5 min in the air.
 const usage = () => ((S.doc && S.doc.usage) || {})[monthKey()] || {};
 const keys = () => (S.doc && S.doc.keys) || {};
+const bestDep = (d) => d && (d.act_out || d.est_out || d.sched_out);
+const bestArr = (d) => d && (d.act_in || d.est_in || d.sched_in);
 
-function minutesUntilNextCheck(f, d) {
+function airlabsInterval(d) {
   if (!d) return 120;
-  const dep = d.act_out || d.est_out || d.sched_out;
-  if (d.status === 'departed') return 10;
+  if (d.status === 'departed') return 20;
+  const dep = bestDep(d);
   if (!dep) return 120;
   const h = (Date.parse(dep) - Date.now()) / 3600e3;
-  if (h > 24) return 360;
-  if (h > 4) return 120;
-  return 20;
+  return h > 24 ? 360 : h > 4 ? 120 : 20;
+}
+
+// Is a schedule/status lookup due for this flight now?
+function statusDue(f, d, now) {
+  const last = f.fetchedAt ? Date.parse(f.fetchedAt) : 0;
+  const today = todayKey();
+  if (S.mode === 'demo') return now - last > 10 * 60000;
+  if (d && (d.status === 'cancelled' || (d.status === 'landed' && (d.baggage || now - Date.parse(bestArr(d)) > 3 * 3600e3)))) return false;
+  if (!d) {
+    // Not found yet: try on the travel day (or the evening before), every few hours.
+    const eveningBefore = f.date === addDays(today, 1) && Number(fmt(nowIso()).slice(0, 2)) >= 18;
+    if (f.date !== today && f.date !== addDays(today, -1) && !eveningBefore) return false;
+    return now - last > (keys().airlabs ? 120 : 240) * 60000;
+  }
+  if (keys().airlabs) return now - last > airlabsInterval(d) * 60000;
+  // Aviationstack only: four lookups per flight - 4 h and 90 min before take-off,
+  // just before take-off, and after landing (for the baggage belt).
+  const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
+  const slots = [dep - 4 * 3600e3, dep - 90 * 60000, dep - 15 * 60000, arr + 20 * 60000].filter((t) => !isNaN(t));
+  return slots.some((t) => last < t && t <= now);
 }
 
 function describeChanges(f, was, now) {
   const ev = [];
   const label = (code) => ((S.airports[code] || [])[1] || code || '');
-  const best = (d) => d && (d.act_out || d.est_out || d.sched_out);
-  if (!was) { if (now.sched_out) ev.push({ kind: 'info', text: `Flight found: departs ${fmt(best(now))} IST` }); return ev; }
+  if (!was) { if (now.sched_out) ev.push({ kind: 'info', text: `Flight found: departs ${fmt(bestDep(now))} IST` }); return ev; }
   if (now.status === 'cancelled' && was.status !== 'cancelled') ev.push({ kind: 'cancelled', text: 'Flight cancelled by the airline' });
   if (now.status === 'diverted' && was.status !== 'diverted') ev.push({ kind: 'diverted', text: 'Flight has been diverted' });
   if (!was.act_out && now.act_out && now.status !== 'scheduled') ev.push({ kind: 'takeoff', text: `Took off from ${label(now.origin)} at ${fmt(now.act_out)} IST` });
   if (!was.act_in && now.act_in && now.status === 'landed') ev.push({ kind: 'landed', text: `Landed in ${label(now.dest)} at ${fmt(now.act_in)} IST` });
   if (!now.act_out) {
-    const b = best(was), a = best(now);
+    const b = bestDep(was), a = bestDep(now);
     if (b && a && Math.abs(Date.parse(a) - Date.parse(b)) >= 10 * 60000) {
       const late = Math.round((Date.parse(a) - Date.parse(now.sched_out || b)) / 60000);
       ev.push({ kind: 'time', text: `Departure moved ${fmt(b)} → ${fmt(a)} IST${late >= 15 ? ` (${late} min late)` : ''}` });
@@ -196,15 +219,42 @@ function describeChanges(f, was, now) {
   return ev;
 }
 
-// Combine the answers: AirLabs for route/position, Aviationstack (if any) for delays/gates.
+// Combine two answers (e.g. AirLabs + Aviationstack): later one fills in delays/gates.
 function merge(base, extra) {
   if (!extra) return base;
   const out = { ...base };
-  for (const k of ['est_out', 'act_out', 'est_in', 'act_in', 'gate_out', 'terminal_out', 'gate_in', 'terminal_in', 'baggage', 'airline']) if (extra[k]) out[k] = extra[k];
+  for (const k of ['est_out', 'act_out', 'est_in', 'act_in', 'gate_out', 'terminal_out', 'gate_in', 'terminal_in', 'baggage', 'airline', 'ident_icao']) if (extra[k]) out[k] = extra[k];
   for (const k of ['sched_out', 'sched_in', 'origin', 'dest', 'aircraft']) if (!out[k] && extra[k]) out[k] = extra[k];
   const rank = { scheduled: 1, departed: 2, diverted: 3, landed: 4, cancelled: 5 };
   if ((rank[extra.status] || 0) > (rank[out.status] || 0)) out.status = extra.status;
   return out;
+}
+
+// Save new data for a flight, log what changed (these become alerts).
+function changesFor(id, f, was, data) {
+  const ch = {};
+  if (was) {
+    for (const kf of ['act_out', 'act_in']) if (!data[kf] && was[kf]) data[kf] = was[kf];
+    const rank = { scheduled: 1, departed: 2, diverted: 3, landed: 4, cancelled: 5 };
+    if ((rank[was.status] || 0) > (rank[data.status] || 0)) data.status = was.status;
+    if (!data.position && was.position && data.status === 'departed') data.position = was.position;
+  }
+  const evs = describeChanges(f, was, data).map((e) => ({ ...e, at: nowIso() }));
+  ch[`flights.${id}.data`] = data;
+  ch[`flights.${id}.note`] = DELETE;
+  if (evs.length) {
+    ch[`flights.${id}.events`] = [...evs.reverse(), ...(f.events || [])].slice(0, 30);
+    const hot = evs.find((e) => ALERT_KINDS.includes(e.kind));
+    if (hot) ch[`flights.${id}.notice`] = hot.text;
+  }
+  if (data.position && data.status === 'departed') {
+    const t = f.track || [];
+    const last = t[t.length - 1];
+    if (!last || Math.abs(last[0] - data.position.lat) + Math.abs(last[1] - data.position.lon) > 0.05) {
+      ch[`flights.${id}.track`] = [...t, [+data.position.lat.toFixed(3), +data.position.lon.toFixed(3)]].slice(-150);
+    }
+  }
+  return ch;
 }
 
 async function lookupFlight(id, { force = false } = {}) {
@@ -213,27 +263,31 @@ async function lookupFlight(id, { force = false } = {}) {
   const k = keys();
   const was = f.data || null;
   const changes = { [`flights.${id}.fetchedAt`]: nowIso() };
-  let result = null, extra = null;
+  let result = null;
   try {
     if (S.mode === 'demo') {
       result = demo(f.ident, f.date, S.airports, todayKey());
-    } else {
-      if (!k.airlabs) { await S.store.update({ [`flights.${id}.note`]: 'Add a free AirLabs key in Settings to get live times' }); return; }
-      if ((usage().airlabs || 0) >= AIRLABS_MONTHLY_CAP) { await S.store.update({ [`flights.${id}.note`]: 'Monthly free lookups used up; resets on the 1st' }); return; }
+    } else if (k.airlabs && (usage().airlabs || 0) < AIRLABS_MONTHLY_CAP) {
       changes[`usage.${monthKey()}.airlabs`] = INC(1);
       result = await airlabs(f.ident, f.date, k.airlabs, S.airports, k.proxy);
-      // Delays/gates from Aviationstack: on the travel day, every 90 min before take-off, and once after landing.
+      // With AirLabs as the main source, Aviationstack (if added) fills in delays/gates on the travel day.
       const d = result.found ? result.data : null;
-      const dep = d && (d.est_out || d.sched_out);
       const lastAvs = f.avsAt ? Date.parse(f.avsAt) : 0;
-      const wantAvs = k.aviationstack && (usage().avs || 0) < AVS_MONTHLY_CAP && (f.avsCount || 0) < 6 && (force || Date.now() - lastAvs > 90 * 60000) &&
-        ((dep && Date.parse(dep) - Date.now() < 8 * 3600e3 && !d.act_out) || (d && d.status === 'landed' && !(was && was.baggage)));
+      const wantAvs = k.aviationstack && (usage().avs || 0) < AVS_MONTHLY_CAP && (f.avsCount || 0) < 4 && (force || Date.now() - lastAvs > 120 * 60000) &&
+        d && ((bestDep(d) && Date.parse(bestDep(d)) - Date.now() < 6 * 3600e3 && !d.act_out) || (d.status === 'landed' && !(was && was.baggage)));
       if (wantAvs) {
         changes[`usage.${monthKey()}.avs`] = INC(1);
         changes[`flights.${id}.avsAt`] = nowIso();
         changes[`flights.${id}.avsCount`] = (f.avsCount || 0) + 1;
-        try { const r2 = await aviationstack(f.ident, f.date, k.aviationstack); if (r2.found) extra = r2.data; } catch (e) { console.warn(e); }
+        try { const r2 = await aviationstack(f.ident, f.date, k.aviationstack); if (r2.found) result.data = merge(result.data, r2.data); } catch (e) { console.warn(e); }
       }
+    } else if (k.aviationstack) {
+      if ((usage().avs || 0) >= AVS_MONTHLY_CAP) { await S.store.update({ [`flights.${id}.note`]: 'Monthly free lookups used up (resets on the 1st). Live position still works.', [`flights.${id}.fetchedAt`]: nowIso() }); return; }
+      changes[`usage.${monthKey()}.avs`] = INC(1);
+      result = await aviationstack(f.ident, f.date, k.aviationstack);
+    } else {
+      await S.store.update({ [`flights.${id}.note`]: 'Add your free Aviationstack key in Settings to get times' });
+      return;
     }
   } catch (e) {
     changes[`flights.${id}.note`] = e.message;
@@ -242,31 +296,38 @@ async function lookupFlight(id, { force = false } = {}) {
     return;
   }
   if (!result.found) {
-    changes[`flights.${id}.note`] = result.reason === 'other_day'
-      ? (f.date > todayKey() ? 'Times appear the day before travel' : `Not found on ${dayLabel(f.date)}. Check the date.`)
-      : `Couldn't find ${pretty(f.ident)} yet. Check the flight number.`;
+    changes[`flights.${id}.note`] = result.reason === 'other_day' || (!was && f.date > todayKey())
+      ? 'Times appear on the day of travel'
+      : `Couldn't find ${pretty(f.ident)} on ${dayLabel(f.date)} yet. Check the flight number.`;
     await S.store.update(changes);
     return;
   }
-  const data = merge(result.data, extra);
-  // Keep a recorded take-off/landing even if a later answer forgets it.
-  if (was) { for (const kf of ['act_out', 'act_in']) if (!data[kf] && was[kf]) data[kf] = was[kf]; if (was.status === 'landed' && data.status === 'departed') data.status = 'landed'; }
-  const evs = describeChanges(f, was, data).map((e) => ({ ...e, at: nowIso() }));
-  changes[`flights.${id}.data`] = data;
-  changes[`flights.${id}.note`] = DELETE;
-  if (evs.length) {
-    changes[`flights.${id}.events`] = [...evs.reverse(), ...(f.events || [])].slice(0, 30);
-    const hot = evs.find((e) => ALERT_KINDS.includes(e.kind));
-    if (hot) changes[`flights.${id}.notice`] = hot.text;
-  }
-  if (data.position && data.status === 'departed') {
-    const t = f.track || [];
-    const last = t[t.length - 1];
-    if (!last || Math.abs(last[0] - data.position.lat) + Math.abs(last[1] - data.position.lon) > 0.05) {
-      changes[`flights.${id}.track`] = [...t, [+data.position.lat.toFixed(3), +data.position.lon.toFixed(3)]].slice(-150);
-    }
-  }
+  Object.assign(changes, changesFor(id, f, was, result.data));
   await S.store.update(changes);
+}
+
+// Free live position for flights that are (or should be) in the air.
+async function refreshPositions(now) {
+  if (S.mode === 'demo') return;
+  for (const [id, f] of Object.entries(S.doc.flights || {})) {
+    const d = f.data;
+    if (!d || ['landed', 'cancelled'].includes(d.status)) continue;
+    const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
+    if (isNaN(dep) || now < dep - 20 * 60000 || now > (isNaN(arr) ? dep + 18 * 3600e3 : arr + 90 * 60000)) continue;
+    if (f.posCheckedAt && now - Date.parse(f.posCheckedAt) < 4.5 * 60000) continue;
+    const cs = d.ident_icao || callsignFor(f.ident);
+    const ch = { [`flights.${id}.posCheckedAt`]: nowIso() };
+    const p = cs ? await adsbPosition(cs) : null;
+    if (p) {
+      const data = { ...d, position: p };
+      if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.status = 'departed'; }
+      if (data.act_out && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && (isNaN(arr) || Math.abs(now - arr) < 2 * 3600e3)) {
+        data.act_in = p.at; data.status = 'landed'; data.position = null;
+      }
+      Object.assign(ch, changesFor(id, f, d, data));
+    }
+    await S.store.update(ch);
+  }
 }
 
 // Runs every minute on any phone that has the app open. The shared
@@ -275,16 +336,14 @@ async function refreshDue() {
   if (!S.doc || S.refreshing || document.hidden) return;
   S.refreshing = true;
   try {
-    const today = todayKey();
+    const now = Date.now();
     for (const [id, f] of Object.entries(S.doc.flights || {})) {
-      const d = f.data;
-      if (d && (d.status === 'cancelled' || (d.status === 'landed' && d.act_in && Date.now() - Date.parse(d.act_in) > 2 * 3600e3 && d.baggage))) continue;
-      if (f.date > addDays(today, 1) || f.date < addDays(today, -1)) continue; // free lookups only know today/tomorrow
-      if (d && d.status === 'landed' && (f.avsCount || 0) >= 6) continue;
-      const last = f.fetchedAt ? Date.parse(f.fetchedAt) : 0;
-      if (Date.now() - last < minutesUntilNextCheck(f, d) * 60000) continue;
-      await lookupFlight(id);
+      if (f.date > addDays(todayKey(), 1) || f.date < addDays(todayKey(), -1)) continue; // free data only covers today/tomorrow
+      if (statusDue(f, f.data, now)) await lookupFlight(id);
     }
+    await refreshPositions(now);
+  } catch (e) {
+    console.warn(e);
   } finally {
     S.refreshing = false;
   }
@@ -421,7 +480,7 @@ function renderHome() {
     .concat(hasGuests ? [{ id: 'guests', name: 'Guests', color: '#8A6F5A' }] : [])
     .map((c) => `<button class="chip" data-act="filter" data-id="${c.id}" aria-pressed="${String(S.filter) === String(c.id)}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join('');
   const n = (k) => `${k} flight${k === 1 ? '' : 's'}`;
-  const needKey = S.mode !== 'demo' && !keys().airlabs;
+  const needKey = S.mode !== 'demo' && !keys().aviationstack && !keys().airlabs;
 
   let body;
   if (!people.length) {
@@ -448,7 +507,7 @@ function renderHome() {
       <div><h1>Flights</h1><div class="sub">Updated ${fmt(nowIso())} IST</div></div>
       <a class="btn primary pill" href="#/add" style="min-height:44px;font-size:14px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
     </div>
-    ${needKey ? `<a class="warn-banner" href="#/settings" style="display:block;margin-top:12px;text-decoration:none">Add your free AirLabs key in Settings to get live times and positions.</a>` : ''}
+    ${needKey ? `<a class="warn-banner" href="#/settings" style="display:block;margin-top:12px;text-decoration:none">Add your free Aviationstack key in Settings to get flight times and delays.</a>` : ''}
     ${people.length ? `<div class="chips">${chips}</div>` : ''}
     ${body}
   </div>`;
@@ -589,7 +648,8 @@ async function addFlight({ ident, date, people, seats = {}, source = 'manual', f
       events: [{ kind: 'added', text: `Added${me ? ' by ' + firstName(me) : ''}${source === 'scan' ? ' from a boarding pass' : ''}`, at: nowIso() }],
     },
   });
-  if (date <= addDays(todayKey(), 1) && date >= addDays(todayKey(), -1)) lookupFlight(id, { force: true });
+  // Look it up straight away if it's today (tomorrow's flights are looked up on the day, to save free lookups).
+  if (S.mode === 'demo' || keys().airlabs ? date <= addDays(todayKey(), 1) && date >= addDays(todayKey(), -1) : date === todayKey()) lookupFlight(id, { force: true });
   return { id, merged: false };
 }
 
@@ -795,10 +855,10 @@ async function renderSettings() {
       <div class="people-pick">${peopleList().filter((p) => !p.is_guest).map((p) => `<button class="pick" data-act="set-me" data-id="${p.id}" aria-pressed="${S.me === p.id}">${avatar(p)}${esc(p.name)}</button>`).join('') || '<span class="muted">Add people first.</span>'}</div></section>
     ${S.mode !== 'demo' ? `<form class="panel stack" id="keys-form" style="gap:14px" novalidate><h3 style="margin:0">Flight data keys</h3>
       <div class="muted" style="font-size:13px;margin-top:-8px">Free, no card. Saved for the whole family.</div>
-      <div><label class="f" for="k1">AirLabs key <span class="muted">(needed)</span></label><input class="input" id="k1" name="airlabs" value="${esc(k.airlabs || '')}" autocomplete="off" spellcheck="false" placeholder="Paste from airlabs.co dashboard" style="font-size:14px">
-        <div class="muted" style="font-size:12px;margin-top:4px">${u.airlabs || 0} of ${AIRLABS_MONTHLY_CAP} lookups used this month</div></div>
-      <div><label class="f" for="k2">Aviationstack key <span class="muted">(optional: delays, gates, belts)</span></label><input class="input" id="k2" name="aviationstack" value="${esc(k.aviationstack || '')}" autocomplete="off" spellcheck="false" placeholder="Paste from aviationstack.com" style="font-size:14px">
-        <div class="muted" style="font-size:12px;margin-top:4px">${u.avs || 0} of ${AVS_MONTHLY_CAP} lookups used this month</div></div>
+      <div><label class="f" for="k2">Aviationstack key <span class="muted">(needed)</span></label><input class="input" id="k2" name="aviationstack" value="${esc(k.aviationstack || '')}" autocomplete="off" spellcheck="false" placeholder="Paste from aviationstack.com dashboard" style="font-size:14px">
+        <div class="muted" style="font-size:12px;margin-top:4px">${u.avs || 0} of ${AVS_MONTHLY_CAP} lookups used this month · live positions are free and unlimited</div></div>
+      <div><label class="f" for="k1">AirLabs key <span class="muted">(optional, if you have one)</span></label><input class="input" id="k1" name="airlabs" value="${esc(k.airlabs || '')}" autocomplete="off" spellcheck="false" placeholder="Leave empty if you don't have one" style="font-size:14px">
+        ${k.airlabs ? `<div class="muted" style="font-size:12px;margin-top:4px">${u.airlabs || 0} of ${AIRLABS_MONTHLY_CAP} lookups used this month</div>` : ''}</div>
       <details><summary class="muted" style="font-weight:800;cursor:pointer">Advanced: proxy address</summary>
         <input class="input" name="proxy" value="${esc(k.proxy || '')}" placeholder="Only if the guide tells you to" style="font-size:14px;margin-top:8px"></details>
       <button class="btn primary block" type="submit">Save keys</button></form>` : ''}
