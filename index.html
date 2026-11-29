@@ -243,6 +243,10 @@ details summary { list-style: revert; }
 .times .lbl { white-space: nowrap; }
 .times .mid { flex: 1; min-width: 0; }
 
+/* Map tiles: soft and warm in the warm theme, dark navy in the dark theme */
+.ff-tiles { filter: saturate(.75) sepia(.12) brightness(1.02); }
+[data-theme="dark"] .ff-tiles { filter: invert(1) hue-rotate(185deg) brightness(.78) contrast(.92) saturate(.55); }
+
 </style>
 <script>
   try { document.documentElement.dataset.theme = localStorage.getItem('ff_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm'); } catch (e) {}
@@ -413,11 +417,9 @@ const { greatCircle, bearing, drawFlight, routeThumb } = (() => {
 // Map drawing with Leaflet + free CARTO/OpenStreetMap tiles.
 /* global L */
 
-const TILES = {
-  warm: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-  dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-};
-const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
+// OpenStreetMap's own tiles: free, no key. The dark theme darkens them with CSS.
+const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 const rad = (d) => (d * Math.PI) / 180, deg = (r) => (r * 180) / Math.PI;
 
@@ -482,7 +484,7 @@ function drawFlight(el, vm, { interactive = false, theme = 'warm' } = {}) {
     zoomSnap: 0.25, fadeAnimation: false, zoomAnimation: interactive, markerZoomAnimation: interactive,
   });
   map.attributionControl.setPrefix(false);
-  L.tileLayer(TILES[theme] || TILES.warm, { attribution: ATTRIB, subdomains: 'abcd', maxZoom: 12, detectRetina: true }).addTo(map);
+  L.tileLayer(TILE_URL, { attribution: ATTRIB, maxZoom: 12, className: 'ff-tiles' }).addTo(map);
 
   const full = greatCircle(vm.oPt, vm.dPt);
   const pos = vm.pos ? [vm.pos.lat, vm.pos.lon] : null;
