@@ -26,21 +26,54 @@
   --bad-bg: #FEE2E2; --bad-fg: #991B1B; --idle-bg: #F3EADF; --idle-fg: #5B4B3E;
   --map-water: #DDEBEA; --map-land: #F6EADB; --track: #F3E6D6;
   --r-l: 22px; --r-m: 16px; --r-s: 12px;
-  --font: 'Nunito', system-ui, sans-serif; --mono: 'Nunito', system-ui, sans-serif; --heavy: 900;
+  --font: 'Nunito', system-ui, sans-serif; --mono: 'Nunito', system-ui, sans-serif; --heavy: 800;
   color-scheme: light;
 }
 [data-theme="dark"] {
-  --bg: #0B0E13; --card: #151A21; --line: #252C36; --ink: #F2F0EA; --muted: #9BA3AE;
-  --accent: #F5B83D; --on-accent: #0B0E13; --accent-text: #F5B83D; --accent-soft: #2A2315; --btn-shadow: #A87A1E;
-  --chip: #1E242D; --border: #2C3440; --dash: #3A4350; --input: #0F1318;
-  --note-bg: #2A2010; --note-ink: #FCD34D; --sel-bg: #2A2315;
-  --air-bg: #10243F; --air-fg: #7DB4FF; --ok-bg: #0E2A1A; --ok-fg: #4ADE80; --warn-bg: #33260A; --warn-fg: #FBBF24;
-  --bad-bg: #3B1212; --bad-fg: #FCA5A5; --idle-bg: #232A33; --idle-fg: #C9CED6;
-  --map-water: #0F1A22; --map-land: #1C2530; --track: #232A33;
-  --r-l: 10px; --r-m: 8px; --r-s: 8px;
+  --bg: #05070D; --card: #0B1220; --line: #1A2740; --ink: #E6F1FF; --muted: #8A9BB8;
+  --accent: #22D3EE; --on-accent: #031018; --accent-text: #5EEAD4; --accent-soft: #0B2A33; --btn-shadow: #0E7490;
+  --chip: #101A2C; --border: #1E2B45; --dash: #2A3A5C; --input: #070C16;
+  --note-bg: #1A1030; --note-ink: #E9D5FF; --sel-bg: #0B2A33;
+  --air-bg: #0A2540; --air-fg: #7DD3FC; --ok-bg: #062A22; --ok-fg: #34D399; --warn-bg: #2A1F05; --warn-fg: #FCD34D;
+  --bad-bg: #2E0B16; --bad-fg: #FB7185; --idle-bg: #111A2B; --idle-fg: #A5B4CF;
+  --map-water: #060B14; --map-land: #0E1828; --track: #13203A;
+  --r-l: 12px; --r-m: 10px; --r-s: 8px;
   --font: 'Space Grotesk', system-ui, sans-serif; --mono: 'JetBrains Mono', ui-monospace, monospace; --heavy: 700;
   color-scheme: dark;
 }
+/* Futuristic touches: faint grid, neon edges, glowing accents */
+[data-theme="dark"] body {
+  background:
+    radial-gradient(1200px 500px at 50% -10%, rgba(34, 211, 238, .10), transparent 60%),
+    radial-gradient(900px 500px at 110% 30%, rgba(168, 85, 247, .08), transparent 60%),
+    linear-gradient(rgba(34, 211, 238, .035) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, rgba(34, 211, 238, .035) 1px, transparent 1px) 0 0 / 28px 28px,
+    #05070D;
+  background-attachment: fixed;
+}
+[data-theme="dark"] .card, [data-theme="dark"] .panel, [data-theme="dark"] .plist, [data-theme="dark"] .empty {
+  background: linear-gradient(180deg, rgba(17, 28, 48, .92), rgba(9, 15, 27, .92));
+  border-color: #1C2C4A; box-shadow: 0 0 0 1px rgba(34, 211, 238, .04), 0 8px 24px rgba(0, 0, 0, .35);
+}
+[data-theme="dark"] .btn.primary {
+  background: linear-gradient(135deg, #22D3EE, #818CF8); color: #031018; box-shadow: 0 0 18px rgba(34, 211, 238, .35);
+}
+[data-theme="dark"] .btn.primary:active { transform: translateY(1px); box-shadow: 0 0 10px rgba(34, 211, 238, .3); }
+[data-theme="dark"] nav.bottom { background: rgba(7, 12, 22, .85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top-color: #16233B; }
+[data-theme="dark"] nav.bottom a.plus { background: linear-gradient(135deg, #22D3EE, #818CF8); box-shadow: 0 0 20px rgba(34, 211, 238, .45); }
+[data-theme="dark"] nav.bottom a.on { color: #22D3EE; text-shadow: 0 0 12px rgba(34, 211, 238, .6); }
+[data-theme="dark"] .code { color: #22D3EE; text-shadow: 0 0 14px rgba(34, 211, 238, .45); letter-spacing: .02em; }
+[data-theme="dark"] .times .t, [data-theme="dark"] .v { text-shadow: 0 0 16px rgba(125, 211, 252, .25); }
+[data-theme="dark"] .status { border: 1px solid currentColor; background-clip: padding-box; box-shadow: 0 0 10px -2px currentColor; }
+[data-theme="dark"] .chip[aria-pressed="true"] { background: #0B2A33; color: #22D3EE; border-color: #22D3EE; box-shadow: 0 0 12px rgba(34, 211, 238, .35); }
+[data-theme="dark"] .pick[aria-pressed="true"] { box-shadow: 0 0 12px rgba(34, 211, 238, .3); }
+[data-theme="dark"] .progress > div { background: linear-gradient(90deg, #22D3EE, #A78BFA); box-shadow: 0 0 10px rgba(34, 211, 238, .6); }
+[data-theme="dark"] .eyebrow { color: #5EEAD4; letter-spacing: .14em; }
+[data-theme="dark"] h1 { letter-spacing: .01em; }
+[data-theme="dark"] .plane-icon { box-shadow: 0 0 14px rgba(34, 211, 238, .8); border-color: #05070D; }
+[data-theme="dark"] .icon-btn { background: rgba(11, 18, 32, .9); border-color: #1C2C4A; }
+[data-theme="dark"] .date-tag { border: 1px solid rgba(94, 234, 212, .35); }
+[data-theme="dark"] .note { border: 1px solid rgba(192, 132, 252, .3); }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); -webkit-tap-highlight-color: transparent; }
@@ -50,7 +83,7 @@ a { color: inherit; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
-#app { max-width: 560px; margin: 0 auto; min-height: 100vh; padding-bottom: 110px; }
+#app { max-width: 520px; margin: 0 auto; min-height: 100vh; padding-bottom: 90px; }
 .screen { padding: 0 16px; }
 .mono { font-family: var(--mono); }
 .muted { color: var(--muted); }
@@ -58,23 +91,23 @@ a { color: inherit; }
 .grow { flex: 1; min-width: 0; }
 
 /* Header */
-.top { display: flex; justify-content: space-between; align-items: flex-start; padding: 22px 4px 8px; gap: 12px; }
-.eyebrow { font-size: 13px; font-weight: 800; letter-spacing: .08em; color: var(--accent-text); text-transform: uppercase; }
-h1 { margin: 2px 0 0; font-size: 30px; font-weight: var(--heavy); }
-h2 { margin: 0; font-size: 20px; font-weight: var(--heavy); }
-[data-theme="dark"] h2.section { text-transform: uppercase; letter-spacing: .06em; font-size: 17px; }
-.sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.icon-btn { width: 44px; height: 44px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; text-decoration: none; color: var(--ink); }
+.top { display: flex; justify-content: space-between; align-items: flex-start; padding: 14px 2px 6px; gap: 12px; }
+.eyebrow { font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--accent-text); text-transform: uppercase; }
+h1 { margin: 2px 0 0; font-size: 24px; font-weight: var(--heavy); }
+h2 { margin: 0; font-size: 17px; font-weight: var(--heavy); }
+[data-theme="dark"] h2.section { text-transform: uppercase; letter-spacing: .06em; font-size: 15px; }
+.sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.icon-btn { width: 38px; height: 38px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; text-decoration: none; color: var(--ink); }
 [data-theme="dark"] .icon-btn { border-radius: 8px; }
-.bar { display: flex; align-items: center; gap: 10px; padding: 16px 0 8px; }
-.bar h1 { font-size: 22px; margin: 0; }
+.bar { display: flex; align-items: center; gap: 10px; padding: 12px 0 6px; }
+.bar h1 { font-size: 19px; margin: 0; }
 
 /* Buttons */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 18px; border-radius: var(--r-m); border: 1.5px solid var(--border); background: var(--card); font-weight: 800; font-size: 15px; cursor: pointer; text-decoration: none; color: var(--ink); }
-.btn.primary { background: var(--accent); color: var(--on-accent); border: 0; box-shadow: 0 4px 0 var(--btn-shadow); font-size: 17px; font-weight: var(--heavy); min-height: 54px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 18px; border-radius: var(--r-m); border: 1.5px solid var(--border); background: var(--card); font-weight: 800; font-size: 13px; cursor: pointer; text-decoration: none; color: var(--ink); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border: 0; box-shadow: 0 4px 0 var(--btn-shadow); font-size: 15px; font-weight: var(--heavy); min-height: 46px; }
 .btn.primary:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--btn-shadow); }
-.btn.pill { border-radius: 999px; min-height: 44px; font-size: 14px; }
-.btn.small { min-height: 44px; font-size: 14px; }
+.btn.pill { border-radius: 999px; min-height: 40px; font-size: 12px; }
+.btn.small { min-height: 40px; font-size: 12px; }
 .btn.danger { color: var(--bad-fg); border-color: var(--bad-bg); }
 .btn.block { width: 100%; }
 .btn[disabled] { opacity: .55; cursor: default; }
@@ -82,91 +115,91 @@ h2 { margin: 0; font-size: 20px; font-weight: var(--heavy); }
 /* Filter chips */
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 10px 0 4px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
-.chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 14px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--card); font-weight: 800; font-size: 14px; cursor: pointer; }
+.chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 12px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--card); font-weight: 800; font-size: 12px; cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 
 /* Person picker chips */
 .people-pick { display: flex; flex-wrap: wrap; gap: 8px; }
-.pick { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 5px 14px 5px 5px; border-radius: 999px; border: 2px solid var(--border); background: var(--card); font-weight: 800; font-size: 14px; cursor: pointer; text-decoration: none; }
+.pick { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 12px 4px 4px; border-radius: 999px; border: 2px solid var(--border); background: var(--card); font-weight: 800; font-size: 12px; cursor: pointer; text-decoration: none; }
 .pick[aria-pressed="true"] { border-color: var(--accent); background: var(--sel-bg); }
 .pick.add { border-style: dashed; border-color: var(--dash); color: var(--accent-text); padding: 0 14px; }
-.avatar { width: 30px; height: 30px; border-radius: 50%; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 900; flex: none; }
-.avatar.lg { width: 44px; height: 44px; font-size: 18px; }
-.avatar.sm { width: 24px; height: 24px; font-size: 12px; }
+.avatar { width: 26px; height: 26px; border-radius: 50%; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; flex: none; }
+.avatar.lg { width: 36px; height: 36px; font-size: 15px; }
+.avatar.sm { width: 20px; height: 20px; font-size: 11px; }
 
 /* Sections and cards */
-.section-head { display: flex; align-items: baseline; gap: 8px; margin: 20px 0 12px; }
-.count { font-size: 13px; font-weight: 700; color: var(--muted); }
-.list { display: flex; flex-direction: column; gap: 14px; }
-.card { display: block; text-decoration: none; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-l); padding: 14px; box-shadow: 0 3px 0 var(--line); }
-.empty { background: var(--card); border: 1.5px dashed var(--dash); border-radius: var(--r-l); padding: 20px; text-align: center; color: var(--muted); font-size: 14px; }
-.code { font-weight: var(--heavy); font-size: 17px; }
+.section-head { display: flex; align-items: baseline; gap: 8px; margin: 16px 0 10px; }
+.count { font-size: 11px; font-weight: 700; color: var(--muted); }
+.list { display: flex; flex-direction: column; gap: 12px; }
+.card { display: block; text-decoration: none; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-l); padding: 12px; box-shadow: 0 2px 0 var(--line); }
+.empty { background: var(--card); border: 1.5px dashed var(--dash); border-radius: var(--r-l); padding: 20px; text-align: center; color: var(--muted); font-size: 12px; }
+.code { font-weight: var(--heavy); font-size: 15px; }
 [data-theme="dark"] .code { font-family: var(--mono); color: var(--accent); }
-.status { font-weight: 800; font-size: 12px; padding: 6px 10px; border-radius: 999px; white-space: nowrap; }
+.status { font-weight: 800; font-size: 11px; padding: 6px 10px; border-radius: 999px; white-space: nowrap; }
 .st-air { background: var(--air-bg); color: var(--air-fg); }
 .st-ok { background: var(--ok-bg); color: var(--ok-fg); }
 .st-warn { background: var(--warn-bg); color: var(--warn-fg); }
 .st-bad { background: var(--bad-bg); color: var(--bad-fg); }
 .st-idle { background: var(--idle-bg); color: var(--idle-fg); }
-.minimap { height: 130px; border-radius: var(--r-m); margin-top: 12px; overflow: hidden; background: var(--map-water); position: relative; z-index: 0; }
+.minimap { height: 110px; border-radius: var(--r-m); margin-top: 12px; overflow: hidden; background: var(--map-water); position: relative; z-index: 0; }
 .times { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: 12px; }
-.times .lbl { font-size: 12px; font-weight: 800; color: var(--muted); }
-.times .t { font-size: 22px; font-weight: var(--heavy); font-family: var(--mono); }
-.times .z { font-size: 12px; color: var(--muted); font-family: var(--font); }
-.mid { font-size: 12px; font-weight: 800; color: var(--accent-text); text-align: center; padding-bottom: 4px; }
-.small-line { font-size: 12px; color: var(--muted); margin-top: 4px; }
-.over { font-size: 13px; font-weight: 800; margin-top: 8px; display: flex; gap: 6px; align-items: center; }
-.note { display: flex; gap: 8px; align-items: center; margin-top: 10px; background: var(--note-bg); color: var(--note-ink); border-radius: var(--r-s); padding: 8px 10px; font-size: 13px; font-weight: 700; }
+.times .lbl { font-size: 11px; font-weight: 800; color: var(--muted); }
+.times .t { font-size: 19px; font-weight: var(--heavy); font-family: var(--mono); }
+.times .z { font-size: 11px; color: var(--muted); font-family: var(--font); }
+.mid { font-size: 11px; font-weight: 800; color: var(--accent-text); text-align: center; padding-bottom: 4px; }
+.small-line { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.over { font-size: 11px; font-weight: 800; margin-top: 8px; display: flex; gap: 6px; align-items: center; }
+.note { display: flex; gap: 8px; align-items: center; margin-top: 10px; background: var(--note-bg); color: var(--note-ink); border-radius: var(--r-s); padding: 8px 10px; font-size: 11px; font-weight: 700; }
 .travellers { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
-.tchip { display: inline-flex; align-items: center; gap: 6px; background: var(--chip); border-radius: 999px; padding: 4px 10px 4px 4px; font-size: 13px; font-weight: 800; }
+.tchip { display: inline-flex; align-items: center; gap: 6px; background: var(--chip); border-radius: 999px; padding: 4px 10px 4px 4px; font-size: 11px; font-weight: 800; }
 
 /* Upcoming */
-.up { display: flex; gap: 12px; padding: 12px; }
-.thumb { width: 84px; height: 70px; flex: none; border-radius: var(--r-s); background: var(--map-water); }
-.date-tag { font-size: 12px; font-weight: 900; color: var(--accent-text); background: var(--accent-soft); padding: 3px 8px; border-radius: 8px; }
-.route { font-weight: var(--heavy); font-size: 16px; margin-top: 6px; }
-.route small { font-size: 13px; font-weight: 700; color: var(--muted); }
+.up { display: flex; gap: 10px; padding: 10px; }
+.thumb { width: 72px; height: 60px; flex: none; border-radius: var(--r-s); background: var(--map-water); }
+.date-tag { font-size: 11px; font-weight: 900; color: var(--accent-text); background: var(--accent-soft); padding: 3px 8px; border-radius: 8px; }
+.route { font-weight: var(--heavy); font-size: 14px; margin-top: 6px; }
+.route small { font-size: 11px; font-weight: 700; color: var(--muted); }
 
 /* Detail */
-.bigmap { height: 300px; border-radius: 24px; overflow: hidden; border: 1px solid var(--line); position: relative; z-index: 0; background: var(--map-water); }
+.bigmap { height: 240px; border-radius: 24px; overflow: hidden; border: 1px solid var(--line); position: relative; z-index: 0; background: var(--map-water); }
 [data-theme="dark"] .bigmap { border-radius: 12px; }
-.panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-l); padding: 16px; margin-top: 14px; }
-.panel h3 { margin: 0 0 12px; font-size: 16px; font-weight: var(--heavy); }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-l); padding: 14px; margin-top: 12px; }
+.panel h3 { margin: 0 0 12px; font-size: 14px; font-weight: var(--heavy); }
 .progress { height: 10px; background: var(--track); border-radius: 999px; margin-top: 10px; overflow: hidden; }
 .progress > div { height: 100%; background: var(--accent); border-radius: 999px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
-.k { font-size: 12px; font-weight: 900; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
-.v { font-size: 26px; font-weight: var(--heavy); margin-top: 2px; font-family: var(--mono); }
+.k { font-size: 11px; font-weight: 900; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
+.v { font-size: 22px; font-weight: var(--heavy); margin-top: 2px; font-family: var(--mono); }
 .stats { display: flex; gap: 8px; margin-top: 16px; }
 .stat { flex: 1; background: var(--chip); border-radius: 14px; padding: 10px; text-align: center; }
 [data-theme="dark"] .stat { border-radius: 8px; }
 .stat .k { font-size: 11px; }
-.stat b { display: block; font-size: 15px; font-family: var(--mono); }
+.stat b { display: block; font-size: 13px; font-family: var(--mono); }
 .row { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
 .events { display: flex; flex-direction: column; gap: 14px; }
 .ev { display: flex; gap: 12px; }
 .ev i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--dash); margin-top: 5px; }
 .ev.hot i { background: var(--accent); }
-.ev b { font-size: 14px; display: block; }
-.ev span { font-size: 12px; color: var(--muted); }
+.ev b { font-size: 12px; display: block; }
+.ev span { font-size: 11px; color: var(--muted); }
 
 /* Forms */
-label.f, .f-label { display: block; font-size: 14px; font-weight: 900; margin-bottom: 6px; }
-.input { width: 100%; min-height: 52px; border-radius: var(--r-m); border: 1.5px solid var(--border); background: var(--input); padding: 0 16px; font-size: 17px; font-weight: 800; }
+label.f, .f-label { display: block; font-size: 12px; font-weight: 900; margin-bottom: 6px; }
+.input { width: 100%; min-height: 44px; border-radius: var(--r-m); border: 1.5px solid var(--border); background: var(--input); padding: 0 16px; font-size: 16px; font-weight: 800; }
 .input::placeholder { text-transform: none; color: var(--muted); font-weight: 600; }
 .input:focus { outline: 3px solid var(--accent); outline-offset: 1px; }
 .stack { display: flex; flex-direction: column; gap: 16px; }
 .duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .mini-card { display: flex; align-items: center; gap: 10px; text-decoration: none; background: var(--card); border: 1.5px solid var(--border); border-radius: 18px; padding: 12px; cursor: pointer; text-align: left; }
 [data-theme="dark"] .mini-card { border-radius: 10px; }
-.mini-card .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; }
-.mini-card b { display: block; font-size: 15px; }
-.mini-card span { display: block; font-size: 12px; font-weight: 700; color: var(--muted); }
+.mini-card .ic { width: 34px; height: 34px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; }
+.mini-card b { display: block; font-size: 13px; }
+.mini-card span { display: block; font-size: 11px; font-weight: 700; color: var(--muted); }
 .ok-banner { display: flex; align-items: center; gap: 12px; background: var(--ok-bg); color: var(--ok-fg); border-radius: 18px; padding: 12px 14px; font-weight: 800; }
-.warn-banner { background: var(--note-bg); color: var(--note-ink); border-radius: var(--r-m); padding: 12px 14px; font-size: 14px; font-weight: 700; }
+.warn-banner { background: var(--note-bg); color: var(--note-ink); border-radius: var(--r-m); padding: 12px 14px; font-size: 12px; font-weight: 700; }
 .seg { display: flex; background: var(--chip); border-radius: 14px; padding: 4px; gap: 4px; }
-.seg button { flex: 1; min-height: 44px; border: 0; border-radius: 11px; background: transparent; font-weight: 900; cursor: pointer; }
+.seg button { flex: 1; min-height: 40px; border: 0; border-radius: 11px; background: transparent; font-weight: 900; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--card); box-shadow: 0 1px 0 var(--line); }
 
 /* People list */
@@ -175,16 +208,16 @@ label.f, .f-label { display: block; font-size: 14px; font-weight: 900; margin-bo
 .prow { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .prow:last-child { border-bottom: 0; }
 .prow a { text-decoration: none; flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
-.prow b { display: block; font-size: 16px; }
-.prow span.s { display: block; font-size: 13px; font-weight: 700; color: var(--muted); }
+.prow b { display: block; font-size: 14px; }
+.prow span.s { display: block; font-size: 11px; font-weight: 700; color: var(--muted); }
 .tag { font-size: 11px; font-weight: 900; color: var(--muted); background: var(--chip); padding: 2px 6px; border-radius: 6px; vertical-align: 2px; }
 
 /* Bottom navigation */
 nav.bottom { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); z-index: 50; padding-bottom: env(safe-area-inset-bottom); }
-nav.bottom .in { max-width: 560px; margin: 0 auto; display: flex; justify-content: space-around; align-items: center; padding: 8px 24px 14px; }
-nav.bottom a { display: flex; flex-direction: column; align-items: center; gap: 2px; text-decoration: none; color: var(--muted); font-size: 12px; font-weight: 800; min-width: 64px; min-height: 44px; justify-content: center; }
+nav.bottom .in { max-width: 560px; margin: 0 auto; display: flex; justify-content: space-around; align-items: center; padding: 6px 24px 10px; }
+nav.bottom a { display: flex; flex-direction: column; align-items: center; gap: 2px; text-decoration: none; color: var(--muted); font-size: 11px; font-weight: 800; min-width: 64px; min-height: 40px; justify-content: center; }
 nav.bottom a.on { color: var(--accent-text); font-weight: 900; }
-nav.bottom a.plus { width: 60px; height: 60px; min-width: 0; border-radius: 20px; background: var(--accent); color: var(--on-accent); margin-top: -30px; box-shadow: 0 6px 0 var(--btn-shadow); }
+nav.bottom a.plus { width: 50px; height: 50px; min-width: 0; border-radius: 16px; background: var(--accent); color: var(--on-accent); margin-top: -22px; box-shadow: 0 4px 0 var(--btn-shadow); }
 
 /* Scanner */
 .scanner { position: relative; border-radius: var(--r-l); overflow: hidden; background: #000; aspect-ratio: 3 / 4; }
@@ -193,18 +226,18 @@ nav.bottom a.plus { width: 60px; height: 60px; min-width: 0; border-radius: 20px
 
 /* Login / PIN */
 .center { min-height: 90vh; display: flex; flex-direction: column; justify-content: center; gap: 18px; padding: 24px; }
-.pin { letter-spacing: .5em; text-align: center; font-size: 28px; font-family: var(--mono); }
+.pin { letter-spacing: .5em; text-align: center; font-size: 22px; font-family: var(--mono); }
 
 /* Toast */
-#toast { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 14px; font-weight: 800; font-size: 14px; z-index: 100; max-width: 90vw; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+#toast { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 14px; font-weight: 800; font-size: 12px; z-index: 100; max-width: 90vw; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
 
 /* Map bits */
-.plane-icon { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); display: flex; align-items: center; justify-content: center; color: var(--on-accent); }
+.plane-icon { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); display: flex; align-items: center; justify-content: center; color: var(--on-accent); }
 .leaflet-container { background: var(--map-water); font-family: var(--font); }
-.leaflet-control-attribution { font-size: 9px !important; background: rgba(255,255,255,.7) !important; }
+.leaflet-control-attribution { font-size: 11px !important; background: rgba(255,255,255,.7) !important; }
 [data-theme="dark"] .leaflet-control-attribution { background: rgba(11,14,19,.7) !important; color: #9BA3AE; }
 [data-theme="dark"] .leaflet-control-attribution a { color: #C9CED6; }
-.ap-label { font-weight: 900; font-size: 12px; color: var(--ink); text-shadow: 0 0 3px var(--card), 0 0 3px var(--card); white-space: nowrap; }
+.ap-label { font-weight: 900; font-size: 11px; color: var(--ink); text-shadow: 0 0 3px var(--card), 0 0 3px var(--card); white-space: nowrap; }
 textarea.input { min-height: 120px; resize: vertical; }
 details summary { list-style: revert; }
 .times .lbl { white-space: nowrap; }
@@ -466,7 +499,7 @@ function drawFlight(el, vm, { interactive = false, theme = 'warm' } = {}) {
   }
   airportDot(map, full[0], vm.o, false, style);
   airportDot(map, full[full.length - 1], vm.d, true, style);
-  if (pos) L.marker(pos, { icon: planeIcon(vm.heading, interactive ? 36 : 30), interactive: false, zIndexOffset: 500 }).addTo(map);
+  if (pos) L.marker(pos, { icon: planeIcon(vm.heading, interactive ? 30 : 24), interactive: false, zIndexOffset: 500 }).addTo(map);
   else if (vm.statusKey === 'landed') L.marker(full[full.length - 1], { icon: planeIcon(bearing(full[full.length - 2], full[full.length - 1]), 26), interactive: false }).addTo(map);
 
   const bounds = L.latLngBounds(full);
@@ -997,11 +1030,11 @@ const GUEST_COLORS = ['#8A6F5A', '#64748B', '#78716C', '#6B7280'];
 
 const ICON = {
   plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
-  plusBig: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  plusBig: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
   close: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  plane: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>',
-  people: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2.2.6 3.5 2.8 3.5 6"/></svg>',
+  plane: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>',
+  people: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2.2.6 3.5 2.8 3.5 6"/></svg>',
   clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   pin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
   scan: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>',
@@ -1396,14 +1429,14 @@ function todayCard(v) {
   const over = v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}">${ICON.pin}<span>Locating…</span></div>` : '';
   const note = v.notice ? `<div class="note">${ICON.clock}${esc(v.notice)}</div>` : '';
   return `<a class="card" href="#/flight/${v.id}">
-    <div class="h-row"><div class="grow"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:13px">${esc(v.airline)}</div></div>
+    <div class="h-row"><div class="grow"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:11px">${esc(v.airline)}</div></div>
       <span class="status ${v.cls}">${esc(v.label)}</span></div>
     ${v.oPt && v.dPt ? `<div class="minimap" data-map="${v.id}"></div>` : ''}
     ${v.dep ? `<div class="times">
       <div><div class="lbl">${esc(v.o)} · ${esc(v.oCity)}</div><div class="t">${v.depText}<span class="z"> IST</span></div></div>
       <div class="mid">${esc(v.mid)}</div>
       <div style="text-align:right"><div class="lbl">${esc(v.dCity)} · ${esc(v.d)}</div><div class="t">${v.arrText}<span class="z"> IST ${v.plus}</span></div></div>
-    </div>` : `<div class="small-line" style="font-size:13px;font-weight:700">${esc(v.note)}</div>`}
+    </div>` : `<div class="small-line" style="font-size:11px;font-weight:700">${esc(v.note)}</div>`}
     ${v.local.map((l) => `<div class="small-line" style="text-align:right">${esc(l)}</div>`).join('')}
     ${over}${note}
     <div class="travellers">${t}</div></a>`;
@@ -1416,10 +1449,10 @@ function upcomingCard(v) {
     <div class="grow">
       <div class="h-row" style="justify-content:space-between"><span class="date-tag">${esc(dayLabel(v.depKey))}</span><span class="status ${v.cls}" style="font-size:11px;padding:4px 8px">${esc(v.statusKey === 'pending' ? 'Saved' : v.label)}</span></div>
       <div class="route">${v.f.origin ? `${esc(v.o)} → ${esc(v.d)} ` : ''}<small>${esc(v.code)}</small></div>
-      <div style="font-size:13px;font-weight:700">${v.dep ? `${v.depText} – ${v.arrText} IST ${v.plus}` : esc(v.note)}</div>
+      <div style="font-size:11px;font-weight:700">${v.dep ? `${v.depText} – ${v.arrText} IST ${v.plus}` : esc(v.note)}</div>
       ${v.local.map((l) => `<div class="small-line" style="margin-top:0">${esc(l)}</div>`).join('')}
-      ${v.notice ? `<div style="font-size:12px;color:var(--note-ink);font-weight:800;margin-top:2px">${esc(v.notice)}</div>` : ''}
-      <div class="h-row" style="margin-top:8px;gap:4px">${v.travellers.map((p) => avatar(p, 'sm')).join('')}<span class="muted" style="font-size:12px;font-weight:700;margin-left:4px">${names}</span></div>
+      ${v.notice ? `<div style="font-size:11px;color:var(--note-ink);font-weight:800;margin-top:2px">${esc(v.notice)}</div>` : ''}
+      <div class="h-row" style="margin-top:8px;gap:4px">${v.travellers.map((p) => avatar(p, 'sm')).join('')}<span class="muted" style="font-size:11px;font-weight:700;margin-left:4px">${names}</span></div>
     </div></a>`;
 }
 
@@ -1462,7 +1495,7 @@ function renderHome() {
     </div>
     <div class="h-row" style="justify-content:space-between;padding:0 4px">
       <div><h1>Flights</h1><div class="sub">Updated ${fmt(nowIso())} IST</div></div>
-      <a class="btn primary pill" href="#/add" style="min-height:44px;font-size:14px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
+      <a class="btn primary pill" href="#/add" style="min-height:40px;font-size:12px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
     </div>
     ${needKey ? `<a class="warn-banner" href="#/settings" style="display:block;margin-top:12px;text-decoration:none">Add your free Aviationstack key in Settings to get flight times and delays.</a>` : ''}
     ${people.length ? `<div class="chips">${chips}</div>` : ''}
@@ -1507,7 +1540,7 @@ function renderDetail(id) {
   const travellers = S.editTravellers
     ? `<div class="people-pick">${people.map((p) => `<button class="pick" data-act="tt" data-id="${p.id}" aria-pressed="${v.travellers.some((t) => t.id === p.id)}">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>
        <button class="btn small block" data-act="edit-done" style="margin-top:12px">Done</button>`
-    : v.travellers.map((p) => `<div class="row">${avatar(p, 'lg')}<div class="grow" style="font-weight:800">${esc(p.name)}${p.is_guest ? ' <span class="tag">GUEST</span>' : ''}</div><span class="muted" style="font-size:13px;font-weight:700">${p.seat ? 'Seat ' + esc(p.seat) : ''}</span></div>`).join('');
+    : v.travellers.map((p) => `<div class="row">${avatar(p, 'lg')}<div class="grow" style="font-weight:800">${esc(p.name)}${p.is_guest ? ' <span class="tag">GUEST</span>' : ''}</div><span class="muted" style="font-size:11px;font-weight:700">${p.seat ? 'Seat ' + esc(p.seat) : ''}</span></div>`).join('');
   const depLbl = flight.act_out ? 'Departed' : 'Departs', arrLbl = flight.act_in ? 'Landed' : 'Arrives';
   const lateBy = flight.sched_out && v.dep ? Math.round((Date.parse(v.dep) - Date.parse(flight.sched_out)) / 60000) : 0;
   const headline = v.statusKey === 'air' ? (v.mid.includes('lands in') ? 'Lands in ' + v.mid.split('lands in ')[1] : 'Landing now')
@@ -1519,33 +1552,33 @@ function renderDetail(id) {
   $app.innerHTML = `<div class="screen">
     <div class="bar">
       <a class="icon-btn" href="#/" aria-label="Back to flights">${ICON.back}</a>
-      <div class="grow"><div style="font-size:20px;font-weight:var(--heavy)">${esc(v.code)}${v.airline ? ' · ' + esc(v.airline) : ''}</div>
-        <div class="muted" style="font-size:13px;font-weight:700">${esc(dayLabel(v.depKey))}${flight.origin ? ` · ${esc(v.oCity)} → ${esc(v.dCity)}` : ''}</div></div>
+      <div class="grow"><div style="font-size:17px;font-weight:var(--heavy)">${esc(v.code)}${v.airline ? ' · ' + esc(v.airline) : ''}</div>
+        <div class="muted" style="font-size:11px;font-weight:700">${esc(dayLabel(v.depKey))}${flight.origin ? ` · ${esc(v.oCity)} → ${esc(v.dCity)}` : ''}</div></div>
       <span class="status ${v.cls}">${esc(v.label)}</span>
     </div>
     ${v.oPt && v.dPt ? `<div class="bigmap" data-map="${v.id}" data-interactive="1"></div>` : ''}
-    ${v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:15px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
+    ${v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
       <div class="small-line" style="margin-top:2px">Live position ${seenAgo <= 1 ? 'just now' : seenAgo + ' min ago'}${seenAgo > 15 ? ' · signal gaps are normal over the sea' : ''}</div>` : ''}
     <section class="panel">
-      <div class="h-row" style="justify-content:space-between;align-items:baseline"><div style="font-size:18px;font-weight:var(--heavy)">${esc(headline)}</div>
+      <div class="h-row" style="justify-content:space-between;align-items:baseline"><div style="font-size:15px;font-weight:var(--heavy)">${esc(headline)}</div>
         ${v.statusKey === 'air' ? `<div style="font-weight:800;color:var(--accent-text)">${Math.round(v.progress * 100)}%</div>` : ''}</div>
       ${['air', 'landed'].includes(v.statusKey) ? `<div class="progress"><div style="width:${Math.round(v.progress * 100)}%"></div></div>` : ''}
       ${v.dep ? `<div class="grid2">
-        <div><div class="k">${depLbl} · ${esc(v.o)}</div><div class="v">${v.depText} <span style="font-size:13px" class="muted">IST</span></div>
-          <div class="muted" style="font-size:13px">${sub(flight.sched_out, v.dep)}${lateBy >= 5 ? ` · ${lateBy} min late` : ''}</div>
-          ${v.oTz !== IST ? `<div class="muted" style="font-size:12px">${fmt(v.dep, v.oTz)} local time</div>` : ''}
-          <div style="font-size:13px;font-weight:800;margin-top:6px">${[flight.terminal_out && 'Terminal ' + esc(flight.terminal_out), flight.gate_out && 'Gate ' + esc(flight.gate_out)].filter(Boolean).join(' · ')}</div></div>
-        <div style="text-align:right"><div class="k">${arrLbl} · ${esc(v.d)}</div><div class="v">${v.arrText} <span style="font-size:13px" class="muted">IST ${v.plus}</span></div>
-          <div class="muted" style="font-size:13px">${sub(flight.sched_in, v.arr)}</div>
-          ${v.dTz !== IST && v.arr ? `<div class="muted" style="font-size:12px">${fmt(v.arr, v.dTz)} local time</div>` : ''}
-          <div style="font-size:13px;font-weight:800;margin-top:6px">${[flight.terminal_in && 'Terminal ' + esc(flight.terminal_in), flight.baggage && 'Belt ' + esc(flight.baggage)].filter(Boolean).join(' · ')}</div></div>
+        <div><div class="k">${depLbl} · ${esc(v.o)}</div><div class="v">${v.depText} <span style="font-size:11px" class="muted">IST</span></div>
+          <div class="muted" style="font-size:11px">${sub(flight.sched_out, v.dep)}${lateBy >= 5 ? ` · ${lateBy} min late` : ''}</div>
+          ${v.oTz !== IST ? `<div class="muted" style="font-size:11px">${fmt(v.dep, v.oTz)} local time</div>` : ''}
+          <div style="font-size:11px;font-weight:800;margin-top:6px">${[flight.terminal_out && 'Terminal ' + esc(flight.terminal_out), flight.gate_out && 'Gate ' + esc(flight.gate_out)].filter(Boolean).join(' · ')}</div></div>
+        <div style="text-align:right"><div class="k">${arrLbl} · ${esc(v.d)}</div><div class="v">${v.arrText} <span style="font-size:11px" class="muted">IST ${v.plus}</span></div>
+          <div class="muted" style="font-size:11px">${sub(flight.sched_in, v.arr)}</div>
+          ${v.dTz !== IST && v.arr ? `<div class="muted" style="font-size:11px">${fmt(v.arr, v.dTz)} local time</div>` : ''}
+          <div style="font-size:11px;font-weight:800;margin-top:6px">${[flight.terminal_in && 'Terminal ' + esc(flight.terminal_in), flight.baggage && 'Belt ' + esc(flight.baggage)].filter(Boolean).join(' · ')}</div></div>
       </div>` : ''}
       ${v.pos || flight.aircraft ? `<div class="stats">
         ${v.pos && v.pos.alt != null ? `<div class="stat"><div class="k">Altitude</div><b>${Number(v.pos.alt).toLocaleString('en-IN')} ft</b></div>` : ''}
         ${v.pos && v.pos.speed != null ? `<div class="stat"><div class="k">Speed</div><b>${v.pos.speed} km/h</b></div>` : ''}
         ${flight.aircraft ? `<div class="stat"><div class="k">Aircraft</div><b>${esc(flight.aircraft)}</b></div>` : ''}</div>` : ''}
     </section>
-    <section class="panel"><div class="h-row" style="justify-content:space-between"><h3 style="margin:0">Travelling</h3>${S.editTravellers ? '' : '<button class="btn small" data-act="edit-travellers" style="min-height:40px">Edit</button>'}</div>
+    <section class="panel"><div class="h-row" style="justify-content:space-between"><h3 style="margin:0">Travelling</h3>${S.editTravellers ? '' : '<button class="btn small" data-act="edit-travellers" style="min-height:34px">Edit</button>'}</div>
       <div style="margin-top:8px">${travellers}</div></section>
     <section class="panel"><h3>Updates</h3><div class="events">${evs || '<span class="muted">No updates yet.</span>'}</div></section>
     <div style="display:flex;gap:10px;margin:16px 0 24px">
@@ -1571,10 +1604,10 @@ function renderAdd() {
         <input class="input" id="fn" name="ident" placeholder="e.g. 6E 2134" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase" value="${esc(S.addIdent || '')}" required></div>
       <div><label class="f" for="dt">Date of travel</label>
         <input class="input" id="dt" name="date" type="date" value="${esc(S.addDate || todayKey())}" min="${addDays(todayKey(), -1)}" required></div>
-      <div><div class="h-row" style="justify-content:space-between;margin-bottom:8px"><span class="f-label" style="margin:0">Who's travelling?</span><span class="muted" style="font-size:12px;font-weight:800" id="picked-count">${pre.size ? pre.size + ' selected' : 'Pick at least one'}</span></div>
+      <div><div class="h-row" style="justify-content:space-between;margin-bottom:8px"><span class="f-label" style="margin:0">Who's travelling?</span><span class="muted" style="font-size:11px;font-weight:800" id="picked-count">${pre.size ? pre.size + ' selected' : 'Pick at least one'}</span></div>
         <div class="people-pick">${picks}<a class="pick add" href="#/people?from=add">${ICON.plus}New person</a></div></div>
       <button class="btn primary block" type="submit" id="add-btn">Add flight</button>
-      <div class="muted" style="font-size:13px;font-weight:700;text-align:center;margin-top:-6px">Route and times are filled in automatically, in IST.</div>
+      <div class="muted" style="font-size:11px;font-weight:700;text-align:center;margin-top:-6px">Route and times are filled in automatically, in IST.</div>
     </form>
     <div style="padding:24px 0">
       <div class="f-label" style="margin-bottom:10px">Already checked in? Use the boarding pass</div>
@@ -1673,15 +1706,15 @@ function renderConfirm() {
     return `<div class="panel" style="margin-top:12px">
       <div class="k">From the boarding pass</div>
       <div class="h-row" style="justify-content:space-between;margin-top:10px">
-        <div><div class="code" style="font-size:24px">${esc(pretty(l.ident))}</div><div class="muted" style="font-weight:700;font-size:14px">${esc(dayLabel(l.date))}</div></div>
-        <div style="text-align:right"><div style="font-size:22px;font-weight:var(--heavy)">${esc(l.from)} → ${esc(l.to)}</div>
-          <div class="muted" style="font-weight:700;font-size:14px">${l.seat ? 'Seat ' + esc(l.seat) + ' · ' : ''}PNR ${esc(l.pnr)}</div></div>
+        <div><div class="code" style="font-size:21px">${esc(pretty(l.ident))}</div><div class="muted" style="font-weight:700;font-size:12px">${esc(dayLabel(l.date))}</div></div>
+        <div style="text-align:right"><div style="font-size:19px;font-weight:var(--heavy)">${esc(l.from)} → ${esc(l.to)}</div>
+          <div class="muted" style="font-weight:700;font-size:12px">${l.seat ? 'Seat ' + esc(l.seat) + ' · ' : ''}PNR ${esc(l.pnr)}</div></div>
       </div>
-      <div class="muted" style="font-size:13px;margin-top:8px">${esc((o && o[1]) || l.from)} → ${esc((d && d[1]) || l.to)}. Times are looked up live after you add it.</div>
+      <div class="muted" style="font-size:11px;margin-top:8px">${esc((o && o[1]) || l.from)} → ${esc((d && d[1]) || l.to)}. Times are looked up live after you add it.</div>
     </div>`;
   }).join('');
   const who = matched
-    ? `<div class="row">${avatar(matched, 'lg')}<div class="grow"><b style="font-size:16px">${esc(matched.name)}</b><div class="muted" style="font-size:12px;font-weight:700">Matched from “${esc(pass.rawName)}”</div></div>
+    ? `<div class="row">${avatar(matched, 'lg')}<div class="grow"><b style="font-size:14px">${esc(matched.name)}</b><div class="muted" style="font-size:11px;font-weight:700">Matched from “${esc(pass.rawName)}”</div></div>
         <button class="btn small" data-act="unmatch">Change</button></div>`
     : `<div style="font-weight:800;margin-bottom:8px">Who is ${esc(pass.fullName || pass.rawName)}?</div>
        <div class="people-pick">${people.map((p) => `<button class="pick" data-act="match" data-id="${p.id}">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>
@@ -1695,7 +1728,7 @@ function renderConfirm() {
     <div class="ok-banner"><span class="avatar" style="background:var(--ok-fg);color:var(--card)">${ICON.check}</span><div>Boarding pass read${pass.legs.length > 1 ? ` · ${pass.legs.length} flights` : ''}</div></div>
     ${legs}
     <section class="panel"><div class="k" style="margin-bottom:10px">Passenger on the pass</div>${who}
-      ${rest.length ? `<div style="height:1px;background:var(--line);margin:14px 0"></div><div style="font-weight:900;font-size:14px">Anyone else on this flight?</div>
+      ${rest.length ? `<div style="height:1px;background:var(--line);margin:14px 0"></div><div style="font-weight:900;font-size:12px">Anyone else on this flight?</div>
       <div class="people-pick" style="margin-top:10px">${rest.map((p) => `<button class="pick" data-act="other" data-id="${p.id}" aria-pressed="${others.has(p.id)}">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>` : ''}
     </section>
     <div class="stack" style="margin:16px 0 24px;gap:10px">
@@ -1746,16 +1779,16 @@ function renderPeople() {
     <button class="icon-btn" style="border:0;background:transparent" data-act="remove-person" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">${ICON.x}</button></div>`;
   $app.innerHTML = `<div class="screen">
     <div class="top" style="align-items:flex-end"><div><div class="eyebrow">${esc(S.doc.name || '')}</div><h1>People</h1></div>
-      ${people.length ? `<button class="btn ${showForm ? '' : 'primary'} pill" data-act="toggle-person-form" style="min-height:44px;font-size:14px">${showForm ? 'Close' : ICON.plus + 'Add person'}</button>` : ''}</div>
+      ${people.length ? `<button class="btn ${showForm ? '' : 'primary'} pill" data-act="toggle-person-form" style="min-height:40px;font-size:12px">${showForm ? 'Close' : ICON.plus + 'Add person'}</button>` : ''}</div>
     ${showForm ? `<form class="panel stack" id="person-form" style="border:2px solid var(--accent);gap:14px" novalidate>
-      <div style="font-size:17px;font-weight:var(--heavy)">${people.length ? 'New person' : 'Add your family'}</div>
-      <div><label class="f" for="nm">Name</label><input class="input" id="nm" name="name" placeholder="e.g. Priya" autocomplete="off" required></div>
-      <div class="duo"><button class="btn primary" type="submit" name="guest" value="0" style="font-size:15px;min-height:50px">Add to family</button>
-        <button class="btn" type="submit" name="guest" value="1" style="border:2px solid var(--accent);color:var(--accent-text);min-height:50px">Add as guest</button></div>
-      <div class="muted" style="font-size:12px;font-weight:700;margin-top:-4px">A colour is picked automatically. Guests are visitors you want to track.</div>
+      <div style="font-size:15px;font-weight:var(--heavy)">${people.length ? 'New person' : 'Add your family'}</div>
+      <div><label class="f" for="nm">Name</label><input class="input" id="nm" name="name" autocomplete="off" required></div>
+      <div class="duo"><button class="btn primary" type="submit" name="guest" value="0" style="font-size:13px;min-height:42px">Add to family</button>
+        <button class="btn" type="submit" name="guest" value="1" style="border:2px solid var(--accent);color:var(--accent-text);min-height:42px">Add as guest</button></div>
+      <div class="muted" style="font-size:11px;font-weight:700;margin-top:-4px">A colour is picked automatically. Guests are visitors you want to track.</div>
     </form>` : ''}
-    ${fam.length ? `<h2 class="muted" style="font-size:16px;margin:20px 4px 10px">Family · ${fam.length}</h2><div class="plist">${fam.map(row).join('')}</div>` : ''}
-    ${guests.length ? `<h2 class="muted" style="font-size:16px;margin:20px 4px 10px">Guests · ${guests.length}</h2><div class="plist guests">${guests.map(row).join('')}</div>` : ''}
+    ${fam.length ? `<h2 class="muted" style="font-size:14px;margin:20px 4px 10px">Family · ${fam.length}</h2><div class="plist">${fam.map(row).join('')}</div>` : ''}
+    ${guests.length ? `<h2 class="muted" style="font-size:14px;margin:20px 4px 10px">Guests · ${guests.length}</h2><div class="plist guests">${guests.map(row).join('')}</div>` : ''}
     ${fromAdd && people.length ? `<a class="btn block" href="#/add" style="margin-top:16px">Back to adding the flight</a>` : ''}
   </div>`;
   const nm = document.getElementById('nm');
@@ -1799,25 +1832,25 @@ async function renderSettings() {
   $app.innerHTML = `<div class="screen">
     <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>Settings</h1></div>
     ${link ? `<section class="panel"><h3>Share with the family</h3>
-      <div class="muted" style="font-size:13px;margin:-6px 0 10px">Anyone who opens this link joins and sees every flight. Share it only with family.</div>
-      <div class="duo"><button class="btn primary" data-act="share" style="font-size:15px;min-height:48px">Share link</button><button class="btn" data-act="copy-link">Copy link</button></div></section>`
-      : S.mode === 'local' ? `<section class="panel"><h3>Share with the family</h3><div class="muted" style="font-size:13px">This app is set to <b>this phone only</b>. To share with the family, set up a free Firebase family space (see the guide), then choose <b>Start over</b> below.</div></section>` : ''}
+      <div class="muted" style="font-size:11px;margin:-6px 0 10px">Anyone who opens this link joins and sees every flight. Share it only with family.</div>
+      <div class="duo"><button class="btn primary" data-act="share" style="font-size:13px;min-height:42px">Share link</button><button class="btn" data-act="copy-link">Copy link</button></div></section>`
+      : S.mode === 'local' ? `<section class="panel"><h3>Share with the family</h3><div class="muted" style="font-size:11px">This app is set to <b>this phone only</b>. To share with the family, set up a free Firebase family space (see the guide), then choose <b>Start over</b> below.</div></section>` : ''}
     <section class="panel"><h3>Look</h3><div class="seg">
       <button data-act="set-theme" data-theme="warm" aria-pressed="${S.theme === 'warm'}">Warm</button>
       <button data-act="set-theme" data-theme="dark" aria-pressed="${S.theme === 'dark'}">Dark flight board</button></div></section>
     <section class="panel"><h3>Alerts</h3>${alerts}
-      <div class="muted" style="font-size:12px;margin-top:8px">Alerts arrive while the app is open or in the background on at least one family phone.</div></section>
+      <div class="muted" style="font-size:11px;margin-top:8px">Alerts arrive while the app is open or in the background on at least one family phone.</div></section>
     <section class="panel"><h3>Who uses this phone?</h3>
-      <div class="muted" style="font-size:13px;margin:-6px 0 10px">Pre-selects you when adding flights.</div>
+      <div class="muted" style="font-size:11px;margin:-6px 0 10px">Pre-selects you when adding flights.</div>
       <div class="people-pick">${peopleList().filter((p) => !p.is_guest).map((p) => `<button class="pick" data-act="set-me" data-id="${p.id}" aria-pressed="${S.me === p.id}">${avatar(p)}${esc(p.name)}</button>`).join('') || '<span class="muted">Add people first.</span>'}</div></section>
     ${S.mode !== 'demo' ? `<form class="panel stack" id="keys-form" style="gap:14px" novalidate><h3 style="margin:0">Flight data keys</h3>
-      <div class="muted" style="font-size:13px;margin-top:-8px">Free, no card. Saved for the whole family.</div>
-      <div><label class="f" for="k2">Aviationstack key <span class="muted">(needed)</span></label><input class="input" id="k2" name="aviationstack" value="${esc(k.aviationstack || '')}" autocomplete="off" spellcheck="false" placeholder="Paste from aviationstack.com dashboard" style="font-size:14px">
-        <div class="muted" style="font-size:12px;margin-top:4px">${u.avs || 0} of ${AVS_MONTHLY_CAP} lookups used this month · live positions are free and unlimited</div></div>
-      <div><label class="f" for="k1">AirLabs key <span class="muted">(optional, if you have one)</span></label><input class="input" id="k1" name="airlabs" value="${esc(k.airlabs || '')}" autocomplete="off" spellcheck="false" placeholder="Leave empty if you don't have one" style="font-size:14px">
-        ${k.airlabs ? `<div class="muted" style="font-size:12px;margin-top:4px">${u.airlabs || 0} of ${AIRLABS_MONTHLY_CAP} lookups used this month</div>` : ''}</div>
+      <div class="muted" style="font-size:11px;margin-top:-8px">Free, no card. Saved for the whole family.</div>
+      <div><label class="f" for="k2">Aviationstack key <span class="muted">(needed)</span></label><input class="input" id="k2" name="aviationstack" value="${esc(k.aviationstack || '')}" autocomplete="off" spellcheck="false" placeholder="Paste from aviationstack.com dashboard" style="font-size:12px">
+        <div class="muted" style="font-size:11px;margin-top:4px">${u.avs || 0} of ${AVS_MONTHLY_CAP} lookups used this month · live positions are free and unlimited</div></div>
+      <div><label class="f" for="k1">AirLabs key <span class="muted">(optional, if you have one)</span></label><input class="input" id="k1" name="airlabs" value="${esc(k.airlabs || '')}" autocomplete="off" spellcheck="false" placeholder="Leave empty if you don't have one" style="font-size:12px">
+        ${k.airlabs ? `<div class="muted" style="font-size:11px;margin-top:4px">${u.airlabs || 0} of ${AIRLABS_MONTHLY_CAP} lookups used this month</div>` : ''}</div>
       <details><summary class="muted" style="font-weight:800;cursor:pointer">Advanced: proxy address</summary>
-        <input class="input" name="proxy" value="${esc(k.proxy || '')}" placeholder="Only if the guide tells you to" style="font-size:14px;margin-top:8px"></details>
+        <input class="input" name="proxy" value="${esc(k.proxy || '')}" placeholder="Only if the guide tells you to" style="font-size:12px;margin-top:8px"></details>
       <button class="btn primary block" type="submit">Save keys</button></form>` : ''}
     <button class="btn block danger" data-act="leave" style="margin:16px 0 24px">${S.mode === 'firebase' ? 'Leave this family on this phone' : 'Start over'}</button>
   </div>`;
@@ -1843,20 +1876,20 @@ function renderWelcome(path) {
         <div class="muted" style="font-weight:700">A free Firebase project keeps everyone's flights in sync. It takes about 5 minutes; the guide has screenshots-free steps.</div>
         <div><label class="f" for="fam">Family name</label><input class="input" id="fam" name="name" placeholder="e.g. Sharma Family" required></div>
         <div><label class="f" for="cfg">Firebase web app config</label>
-          <textarea class="input" id="cfg" name="config" rows="7" style="padding:12px;font-size:13px;font-family:var(--mono)" placeholder="Paste the firebaseConfig = { apiKey: ... } block"></textarea></div>
+          <textarea class="input" id="cfg" name="config" rows="7" style="padding:12px;font-size:11px;font-family:var(--mono)" placeholder="Paste the firebaseConfig = { apiKey: ... } block"></textarea></div>
         <details class="panel" style="margin:0"><summary style="font-weight:800;cursor:pointer">Firestore rules to paste (Firestore → Rules)</summary>
-          <pre style="white-space:pre-wrap;font-size:12px;font-family:var(--mono)">${esc(RULES)}</pre><button type="button" class="btn small" data-act="copy-rules">Copy rules</button></details>
+          <pre style="white-space:pre-wrap;font-size:11px;font-family:var(--mono)">${esc(RULES)}</pre><button type="button" class="btn small" data-act="copy-rules">Copy rules</button></details>
         <button class="btn primary block" type="submit">Create family space</button>
       </form></div>`;
     return;
   }
   $app.innerHTML = `<div class="center">
-    <div style="text-align:center"><h1 style="font-size:34px">Family Flights</h1>
+    <div style="text-align:center"><h1 style="font-size:29px">Family Flights</h1>
       <p class="muted" style="font-weight:700">Track everyone's flights in one place.</p></div>
     <a class="btn primary block" href="#/setup">Set up for my family</a>
     <button class="btn block" data-act="start-local">Use on this phone only</button>
     <button class="btn block" data-act="start-demo">Try the demo</button>
-    <p class="muted" style="text-align:center;font-size:13px">Already set up? Open the family link someone shared with you.</p>
+    <p class="muted" style="text-align:center;font-size:11px">Already set up? Open the family link someone shared with you.</p>
   </div>`;
 }
 
@@ -1918,7 +1951,7 @@ function setTheme(t) {
   S.theme = t;
   document.documentElement.dataset.theme = t;
   ls.set('ff_theme', t);
-  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#0B0E13' : '#FFF7EE';
+  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#05070D' : '#FFF7EE';
   route();
 }
 
@@ -2073,7 +2106,7 @@ async function join() {
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  document.querySelector('meta[name=theme-color]').content = S.theme === 'dark' ? '#0B0E13' : '#FFF7EE';
+  document.querySelector('meta[name=theme-color]').content = S.theme === 'dark' ? '#05070D' : '#FFF7EE';
   try {
     S.airports = await fetch('data/airports.json').then((r) => r.json());
   } catch {
