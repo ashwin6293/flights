@@ -669,6 +669,8 @@ class LocalStore {
   save() { localStorage.setItem(this.key, JSON.stringify(this.doc)); this.emit(); }
   async create(doc) { this.doc = doc; this.save(); }
   async update(changes) {
+    const nested = (v) => Array.isArray(v) ? v.some((x) => Array.isArray(x) || nested(x)) : v && typeof v === 'object' ? Object.values(v).some(nested) : false;
+    for (const v of Object.values(changes)) if (nested(v)) throw new Error('Nested arrays are not supported');
     if (!this.doc) this.doc = {};
     for (const [p, v] of Object.entries(changes)) setPath(this.doc, p, v);
     this.save();
@@ -1075,7 +1077,7 @@ function flightRow(id, f) {
     gate_out: d.gate_out, terminal_out: d.terminal_out, gate_in: d.gate_in, terminal_in: d.terminal_in, baggage: d.baggage, aircraft: d.aircraft,
     pos_lat: p ? p.lat : null, pos_lon: p ? p.lon : null, pos_alt: p ? p.alt : null, pos_speed: p ? p.speed : null, pos_heading: p ? p.heading : null, pos_at: p ? p.at : null,
     people: (f.people || []).map((pid) => ({ id: pid, seat: (f.seats || {})[pid] || null })),
-    notice: f.notice || null, lookup_note: f.note || null, track: f.track || [], events: f.events || [],
+    notice: f.notice || null, lookup_note: f.note || null, track: (f.track || []).map((p) => (Array.isArray(p) ? p : [p.lat, p.lon])), events: f.events || [],
   };
 }
 const flightRows = () => Object.entries((S.doc && S.doc.flights) || {}).map(([id, f]) => flightRow(id, f));
@@ -1238,10 +1240,10 @@ function changesFor(id, f, was, data) {
     if (hot) ch[`flights.${id}.notice`] = hot.text;
   }
   if (data.position && data.status === 'departed') {
-    const t = f.track || [];
+    const t = (f.track || []).map((p) => (Array.isArray(p) ? { lat: p[0], lon: p[1] } : p));
     const last = t[t.length - 1];
-    if (!last || Math.abs(last[0] - data.position.lat) + Math.abs(last[1] - data.position.lon) > 0.05) {
-      ch[`flights.${id}.track`] = [...t, [+data.position.lat.toFixed(3), +data.position.lon.toFixed(3)]].slice(-150);
+    if (!last || Math.abs(last.lat - data.position.lat) + Math.abs(last.lon - data.position.lon) > 0.05) {
+      ch[`flights.${id}.track`] = [...t, { lat: +data.position.lat.toFixed(3), lon: +data.position.lon.toFixed(3) }].slice(-150);
     }
   }
   return ch;
@@ -1281,7 +1283,7 @@ async function lookupFlight(id, { force = false } = {}) {
     }
   } catch (e) {
     changes[`flights.${id}.note`] = e.message;
-    await S.store.update(changes);
+    await safeUpdate(id, changes);
     if (force) toast(e.message, 6000);
     return;
   }
@@ -1293,7 +1295,20 @@ async function lookupFlight(id, { force = false } = {}) {
     return;
   }
   Object.assign(changes, changesFor(id, f, was, result.data));
-  await S.store.update(changes);
+  await safeUpdate(id, changes);
+}
+
+// Save; if the full save is refused, still record that a check happened
+// (and the lookup it used) so the app never retries in a loop.
+async function safeUpdate(id, changes) {
+  try {
+    await S.store.update(changes);
+  } catch (e) {
+    console.error(e);
+    const minimal = { [`flights.${id}.fetchedAt`]: nowIso(), [`flights.${id}.posCheckedAt`]: nowIso(), [`flights.${id}.note`]: "Couldn't save the latest update. It will try again later." };
+    for (const k of Object.keys(changes)) if (k.startsWith('usage.')) minimal[k] = changes[k];
+    try { await S.store.update(minimal); } catch (e2) { console.error(e2); }
+  }
 }
 
 // Free live position for flights that are (or should be) in the air.
@@ -1316,7 +1331,7 @@ async function refreshPositions(now) {
       }
       Object.assign(ch, changesFor(id, f, d, data));
     }
-    await S.store.update(ch);
+    await safeUpdate(id, ch);
   }
 }
 
