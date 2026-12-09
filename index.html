@@ -289,6 +289,16 @@ s { opacity: .7; }
 [data-theme="dark"] .menu { background: #0B1220; border-color: #1C2C4A; box-shadow: 0 0 24px rgba(34, 211, 238, .15); }
 [data-theme="dark"] .chg.new { box-shadow: 0 0 10px -2px currentColor; }
 
+/* Earlier flights accordion */
+details.past > summary { list-style: none; cursor: pointer; }
+details.past > summary::-webkit-details-marker { display: none; }
+details.past .chev { margin-left: auto; font-size: 14px; color: var(--muted); transition: transform .2s; }
+details.past[open] .chev { transform: rotate(180deg); }
+details.past .card { opacity: .85; }
+/* Demo banner */
+.demo-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 8px 12px; border-radius: 12px; background: var(--card); border: 1.5px dashed var(--border); font-size: 12px; }
+.demo-bar .btn { flex: none; }
+
 </style>
 <script>
   try { document.documentElement.dataset.theme = localStorage.getItem('ff_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm'); } catch (e) {}
@@ -1180,6 +1190,7 @@ async function adsbPosition(callsign) {
 const DEMO_ROUTES = {
   '6E2134': ['DEL', 'BOM', 130, 'IndiGo'], EK507: ['BOM', 'DXB', 190, 'Emirates'], AI865: ['BOM', 'DEL', 130, 'Air India'],
   SQ422: ['SIN', 'BOM', 335, 'Singapore Airlines'], EK500: ['DXB', 'BOM', 185, 'Emirates'], QP1402: ['BOM', 'BLR', 110, 'Akasa Air'],
+  UK955: ['DEL', 'BOM', 135, 'Vistara'], '6E5321': ['BLR', 'DEL', 165, 'IndiGo'],
 };
 const DEMO_AIRPORTS = ['DEL', 'BOM', 'BLR', 'MAA', 'HYD', 'CCU', 'COK', 'GOI'];
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -1399,7 +1410,7 @@ function vm(f) {
   else if (depKey > today || (f.status === 'pending' && f.flight_date >= today)) group = depKey === today ? 'today' : 'upcoming';
 
   const daysAway = Math.round((Date.parse(f.flight_date) - Date.parse(today)) / 864e5);
-  const waitNote = f.lookup_note || (daysAway >= 1 ? 'Times appear on the day of travel' : 'Looking up times…');
+  const waitNote = f.lookup_note || (daysAway >= 1 ? 'Times appear on the day of travel' : daysAway < 0 ? 'No times were saved for this flight' : 'Looking up times…');
 
   // Change tags (delay, gate change, time change). "New" until opened on this phone.
   const seenAt = S.seen[f.key] || '';
@@ -1434,10 +1445,12 @@ function mergeDuplicates(vms) {
   return [...byKey.values()];
 }
 
+// The person filter is by name ("n:priya"), so the same person in two families counts once.
+const personKey = (p) => 'n:' + String(p.name || '').trim().toLowerCase();
 function matchesFilter(v) {
-  if (S.filter === 'all' || isAllView()) return true;
+  if (S.filter === 'all') return true;
   if (S.filter === 'guests') return v.travellers.some((p) => p.is_guest);
-  return v.travellers.some((p) => p.id === String(S.filter));
+  return v.travellers.some((p) => !p.is_guest && personKey(p) === S.filter);
 }
 
 // ---------------- shared flight data: lookups ----------------
@@ -1787,7 +1800,11 @@ function route() {
     if (path === '/scan') return renderScan();
     if (path === '/confirm') return renderConfirm();
     if (path === '/people') return renderPeople();
-    if (params.get('p')) { S.filter = params.get('p'); }
+    if (params.get('p')) {
+      const pid = params.get('p');
+      const p = famList().flatMap((f) => peopleOf(f.fid)).find((x) => x.id === pid);
+      if (p) S.filter = p.is_guest ? 'guests' : personKey(p);
+    }
     return renderHome();
   } catch (e) {
     console.error(e);
@@ -1843,7 +1860,7 @@ function upcomingCard(v) {
   return `<a class="card up" href="#/flight/${v.fid}/${v.id}">
     ${routeThumb(v)}
     <div class="grow">
-      <div class="h-row" style="justify-content:space-between"><span class="date-tag">${esc(dayLabel(v.depKey))}</span><span class="status ${v.cls}" style="font-size:11px;padding:4px 8px">${esc(v.statusKey === 'pending' ? 'Saved' : v.label)}</span></div>
+      <div class="h-row" style="justify-content:space-between"><span class="date-tag">${esc(dayLabel(v.depKey))}</span><span class="status ${v.cls}" style="font-size:11px;padding:4px 8px">${esc(v.statusKey === 'pending' ? (v.group === 'past' ? 'Past' : 'Saved') : v.label)}</span></div>
       <div class="route">${v.f.origin ? `${esc(v.o)} → ${esc(v.d)} ` : ''}<small>${esc(v.code)}</small> ${famTag(v)}</div>
       <div style="font-size:11px;font-weight:700">${v.dep ? `${v.depText} – ${v.arrText} IST ${v.plus}` : esc(v.note)}</div>
       ${v.local.map((l) => `<div class="small-line" style="margin-top:0">${esc(l)}</div>`).join('')}
@@ -1862,10 +1879,14 @@ function renderHome() {
   const sortKey = (v) => v.dep || v.depKey + 'T12';
   const today = shown.filter((v) => v.group === 'today').sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const upcoming = shown.filter((v) => v.group === 'upcoming').sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-  const single = !isAllView() ? fams[0] : null;
-  const people = single ? peopleOf(single.fid) : [];
+  const past = shown.filter((v) => v.group === 'past').sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
+  // Person chips: everyone in the families being viewed, each name once.
+  const people = fams.flatMap((f) => peopleOf(f.fid));
+  const byName = new Map();
+  for (const p of people) if (!p.is_guest && !byName.has(personKey(p))) byName.set(personKey(p), { id: personKey(p), name: p.name, color: p.color });
   const hasGuests = people.some((p) => p.is_guest);
-  const chips = single && people.length ? [{ id: 'all', name: 'Everyone', color: 'var(--accent)' }, ...people.filter((p) => !p.is_guest)]
+  if (S.filter !== 'all' && !(S.filter === 'guests' ? hasGuests : byName.has(S.filter))) S.filter = 'all';
+  const chips = byName.size + (hasGuests ? 1 : 0) > 1 ? [{ id: 'all', name: 'Everyone', color: 'var(--accent)' }, ...byName.values()]
     .concat(hasGuests ? [{ id: 'guests', name: 'Guests', color: '#8A6F5A' }] : [])
     .map((c) => `<button class="chip" data-act="filter" data-id="${c.id}" aria-pressed="${String(S.filter) === String(c.id)}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join('') : '';
   const n = (k) => `${k} flight${k === 1 ? '' : 's'}`;
@@ -1879,7 +1900,10 @@ function renderHome() {
       <div class="section-head"><h2 class="section">Flying today</h2><span class="count">${esc(dayLabel(todayKey()))} · ${n(today.length)}</span></div>
       ${today.length ? `<div class="list">${today.map(todayCard).join('')}</div>` : `<div class="empty">No one${S.filter === 'all' ? '' : ' in this filter'} is flying today.</div>`}
       <div class="section-head" style="margin-top:28px"><h2 class="section">Upcoming</h2><span class="count">${n(upcoming.length)}</span></div>
-      ${upcoming.length ? `<div class="list" style="gap:12px">${upcoming.map(upcomingCard).join('')}</div>` : `<div class="empty">No upcoming flights${S.filter === 'all' ? '' : ' for this filter'}.</div>`}`;
+      ${upcoming.length ? `<div class="list" style="gap:12px">${upcoming.map(upcomingCard).join('')}</div>` : `<div class="empty">No upcoming flights${S.filter === 'all' ? '' : ' for this filter'}.</div>`}
+      ${past.length ? `<details class="past" data-past ${S.pastOpen ? 'open' : ''}>
+        <summary class="section-head" style="margin-top:28px"><h2 class="section">Earlier flights</h2><span class="count">${n(past.length)}</span><span class="chev" aria-hidden="true">▾</span></summary>
+        <div class="list" style="gap:12px;margin-top:10px">${past.map(upcomingCard).join('')}</div></details>` : ''}`;
 
   $app.innerHTML = `<div class="screen">
     <div class="top" style="padding-bottom:0">
@@ -1893,6 +1917,7 @@ function renderHome() {
       <div><h1>Flights</h1><div class="sub">Updated ${fmt(nowIso())} IST</div></div>
       <a class="btn primary pill" href="#/add" style="min-height:40px;font-size:12px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
     </div>
+    ${S.mode === 'demo' ? `<div class="demo-bar"><span>You're viewing the <b>demo</b> with sample data.</span><button class="btn small mini" data-act="end-demo">Exit demo</button></div>` : ''}
     ${noKey ? `<div class="warn-banner" style="margin-top:12px">Flight times aren't set up yet. The app owner needs to add a data key in Settings → Developer options.</div>` : ''}
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     ${body}
@@ -2517,7 +2542,7 @@ document.addEventListener('click', async (e) => {
       case 'toggle-menu': S.menuOpen = !S.menuOpen; return route();
       case 'pick-family': S.current = id; ls.set('ff_current', id); S.menuOpen = false; S.filter = 'all'; return route();
       case 'filter':
-        S.filter = id;
+        S.filter = S.filter === id && id !== 'all' ? 'all' : id;
         if (location.hash.includes('?')) history.replaceState(null, '', '#/');
         return renderHome();
       case 'theme': return setTheme(S.theme === 'dark' ? 'warm' : 'dark');
@@ -2702,6 +2727,7 @@ async function seedDemo() {
     'flights.f2': { ident: 'EK507', date: t, people: ['rahul'], createdAt: now, events: [{ kind: 'added', text: 'Added by Priya', at: now }] },
     'flights.f3': { ident: 'AI865', date: addDays(t, 1), people: ['meera'], createdAt: now, events: [] },
     'flights.f4': { ident: 'SQ422', date: addDays(t, 5), people: ['ravi'], from: 'SIN', to: 'BOM', createdAt: now, events: [] },
+    'flights.f5': { ident: 'UK955', date: addDays(t, -6), people: ['meera', 'rahul'], createdAt: now, events: [] },
   });
   S.db.seedMember(a, 'demo-rahul', { joinedAt: now, personId: 'rahul' });
   S.db.seedMember(a, 'demo-meera', { joinedAt: now, personId: 'meera' });
@@ -2711,6 +2737,7 @@ async function seedDemo() {
     'people.vikram': p('Vikram', PALETTE[5]),
     'flights.g1': { ident: '6E2134', date: t, people: ['neha'], createdAt: now, events: [] },
     'flights.g2': { ident: 'QP1402', date: addDays(t, 3), people: ['vikram'], createdAt: now, events: [] },
+    'flights.g3': { ident: '6E5321', date: addDays(t, -12), people: ['neha'], createdAt: now, events: [] },
   });
   S.db.data.docs[`families/${b}`].admins = ['demo-neha'];
   S.db.seedMember(b, 'demo-neha', { joinedAt: now, personId: 'neha' });
@@ -2718,8 +2745,15 @@ async function seedDemo() {
   // Pretend EK 507 changed gate and time a little while ago.
   const before = new Date(Date.now() - 20 * 60000).toISOString();
   await S.db.ensure(`flightCache/EK507_${t}`, { ident: 'EK507', date: t, changes: { gate_out: { from: '14', to: String(10 + ([...'EK507'].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 30)), at: before } } });
+  // Earlier flights already have their (landed) times.
+  for (const [ident, date] of [['UK955', addDays(t, -6)], ['6E5321', addDays(t, -12)]]) {
+    const r = demo(ident, date, S.airports, t);
+    await S.db.ensure(`flightCache/${ident}_${date}`, { ident, date, data: r.data, fetchedAt: now });
+  }
   setMyFamilyIds([a, b]);
 }
+
+document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
 // Test hook (only with ?debug in the address).
 if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route };
