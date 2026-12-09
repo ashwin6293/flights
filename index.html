@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Flights">
+<link rel="manifest" href="manifest.json">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23C2410C'/%3E%3Cpath transform='translate(3 3) scale(.75)' d='M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z' fill='%23FFF7EE'/%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2286,6 +2287,11 @@ function renderSettings() {
     : perm === 'granted' ? '<div style="font-weight:800;color:var(--ok-fg)">Alerts are on for this phone</div><button class="btn small block" data-act="alert-test" style="margin-top:10px">Show a test alert</button>'
     : perm === 'denied' ? '<div class="muted">Alerts are blocked. Allow notifications for this site in your browser settings.</div>'
     : '<button class="btn primary block" data-act="alerts-on">Turn on alerts</button>';
+  const install = standalone ? '' : `<section class="panel"><h3>Install the app</h3>${
+    S.installPrompt ? '<button class="btn primary block" data-act="install">Install Family Flights</button>'
+    : isIOS ? '<div class="muted" style="font-size:13px">In Safari, tap Share → <b>Add to Home Screen</b>.</div>'
+    : '<div class="muted" style="font-size:13px">Open your browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.</div>'}
+    <div class="muted" style="font-size:11px;margin-top:8px">It opens full screen like a normal app, and alerts work better.</div></section>`;
   const famRows = famList().map((f) => {
     const code = S.codes[f.fid];
     return `<div class="fam-row">
@@ -2324,6 +2330,7 @@ function renderSettings() {
     <section class="panel"><h3>Look</h3><div class="seg">
       <button data-act="set-theme" data-theme="warm" aria-pressed="${S.theme === 'warm'}">Warm</button>
       <button data-act="set-theme" data-theme="dark" aria-pressed="${S.theme === 'dark'}">Dark flight board</button></div></section>
+    ${install}
     <section class="panel"><h3>Alerts</h3>${alerts}
       <div class="muted" style="font-size:11px;margin-top:8px">Alerts arrive while the app is open or in the background on this phone.</div></section>
     ${famList().length ? `<section class="panel"><h3>Your families</h3>${famRows}</section>` : ''}
@@ -2594,6 +2601,13 @@ document.addEventListener('click', async (e) => {
       }
       case 'leave-family': return leaveFamily(id);
       case 'delete-family': return deleteFamily(id);
+      case 'install': {
+        const pr = S.installPrompt; if (!pr) return;
+        S.installPrompt = null; pr.prompt();
+        const r = await pr.userChoice.catch(() => ({}));
+        if (r.outcome === 'accepted') toast('Installed. Open it from your home screen.');
+        return route();
+      }
       case 'alerts-on': {
         const r = await Notification.requestPermission();
         toast(r === 'granted' ? 'Alerts turned on' : 'Alerts were not allowed');
@@ -2712,6 +2726,8 @@ if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshD
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Android/desktop Chrome: keep the install prompt so Settings can offer an Install button.
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; if (location.hash.startsWith('#/settings')) route(); });
   document.querySelector('meta[name=theme-color]').content = S.theme === 'dark' ? '#05070D' : '#FFF7EE';
   // The old single-family version stored its data differently; clear it.
   for (const k of ['ff_family', 'ff_local_doc', 'ff_demo_doc', 'ff_me']) ls.set(k, null);

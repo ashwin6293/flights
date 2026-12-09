@@ -1,6 +1,6 @@
 // Keeps the app working offline and shows flight alerts.
-const CACHE = 'ff-static-v1';
-const SHELL = ['./', './index.html', './vendor/leaflet.js', './vendor/leaflet.css', './data/airports.json'];
+const CACHE = 'ff-static-v2';
+const SHELL = ['./', './index.html', './vendor/leaflet.js', './vendor/leaflet.css', './data/airports.json', './config.js', './manifest.json', './icon-192.png'];
 
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
