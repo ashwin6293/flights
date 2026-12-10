@@ -1439,9 +1439,14 @@ function vm(f) {
   const oTz = (O && O[5]) || IST, dTz = (D && D[5]) || IST;
   const oCity = (O && O[1]) || f.origin || '';
   const dCity = (D && D[1]) || f.dest || '';
-  const dep = f.act_out || f.est_out || f.sched_out;
-  const arr = f.act_in || f.est_in || f.sched_in;
-  const inAir = f.status === 'departed';
+  const now = Date.now();
+  const dep = bestDep(f);
+  const arr = bestArr(f);
+  // A plane seen in the air in the last 30 min is still flying, whatever the timetable says (holding, long delay).
+  const posFresh = f.pos_at && now - Date.parse(f.pos_at) < 30 * 60000 && f.pos_alt > 0;
+  // If nobody had the app open at landing, it was never marked landed: assume it landed 30 min after the expected arrival.
+  const assumedLanded = f.status === 'departed' && !f.act_in && arr && now > Date.parse(arr) + 30 * 60000 && !posFresh;
+  const inAir = f.status === 'departed' && !assumedLanded;
   const delay = !f.act_out && f.est_out && f.sched_out ? Math.round((Date.parse(f.est_out) - Date.parse(f.sched_out)) / 60000) : 0;
   const oPt = O ? [O[3], O[4]] : null, dPt = D ? [D[3], D[4]] : null;
   const pos = inAir && f.pos_lat != null ? { lat: f.pos_lat, lon: f.pos_lon, alt: f.pos_alt, speed: f.pos_speed, at: f.pos_at } : null;
@@ -1449,7 +1454,7 @@ function vm(f) {
   let statusKey = 'ok', label = 'On schedule', cls = 'st-ok';
   if (f.status === 'cancelled') [statusKey, label, cls] = ['cancelled', 'Cancelled', 'st-bad'];
   else if (f.status === 'diverted') [statusKey, label, cls] = ['diverted', 'Diverted', 'st-bad'];
-  else if (f.status === 'landed') [statusKey, label, cls] = ['landed', 'Landed', 'st-ok'];
+  else if (f.status === 'landed' || assumedLanded) [statusKey, label, cls] = ['landed', 'Landed', 'st-ok'];
   else if (inAir) [statusKey, label, cls] = ['air', 'In the air', 'st-air'];
   else if (f.status === 'pending' || !dep) [statusKey, label, cls] = ['pending', 'Waiting for times', 'st-idle'];
   else if (delay >= 15) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
@@ -1461,13 +1466,13 @@ function vm(f) {
       progress = a / (a + b || 1);
     } else if (f.act_out && arr) progress = (Date.now() - Date.parse(f.act_out)) / (Date.parse(arr) - Date.parse(f.act_out));
     progress = Math.min(0.99, Math.max(0.01, progress));
-  } else if (f.status === 'landed') progress = 1;
+  } else if (statusKey === 'landed') progress = 1;
   const landsIn = arr ? Math.round((Date.parse(arr) - Date.now()) / 60000) : null;
   const departsIn = dep ? Math.round((Date.parse(dep) - Date.now()) / 60000) : null;
 
   let mid = '';
   if (inAir) mid = `${Math.round(progress * 100)}% · ${landsIn > 0 ? 'lands in ' + dur(landsIn) : 'landing'}`;
-  else if (f.status === 'landed') mid = 'Landed';
+  else if (statusKey === 'landed') mid = assumedLanded ? 'Landed (est.)' : 'Landed';
   else if (statusKey === 'cancelled') mid = '';
   else if (departsIn != null && departsIn > 0 && departsIn < 24 * 60) mid = `Departs in ${dur(departsIn)}`;
   else if (departsIn != null && departsIn <= 0) mid = 'Departing';
@@ -1478,9 +1483,10 @@ function vm(f) {
 
   const depKey = dep ? dayKey(dep) : f.flight_date;
   const today = todayKey();
-  let group = 'past';
-  if (inAir || depKey === today || (f.status === 'landed' && f.act_in && Date.now() - Date.parse(f.act_in) < 6 * 3600e3)) group = 'today';
-  else if (depKey > today || (f.status === 'pending' && f.flight_date >= today)) group = depKey === today ? 'today' : 'upcoming';
+  // A flight moves to "Earlier flights" 2 hours after it lands (or should have landed, allowing for delays).
+  // Without any times, it moves once its date has passed.
+  const finished = arr ? now > Date.parse(arr) + 2 * 3600e3 && !(inAir && posFresh) : f.flight_date < today;
+  const group = finished ? 'past' : depKey > today ? 'upcoming' : 'today';
 
   const daysAway = Math.round((Date.parse(f.flight_date) - Date.parse(today)) / 864e5);
   const waitNote = f.lookup_note || (daysAway >= 1 ? 'Times appear on the day of travel' : daysAway < 0 ? 'No times were saved for this flight' : 'Looking up times…');
@@ -1489,7 +1495,7 @@ function vm(f) {
   const seenAt = S.seen[f.key] || '';
   const tags = [];
   const ch = f.changes || {};
-  if (!f.act_out && !['cancelled', 'landed'].includes(f.status)) {
+  if (!f.act_out && !['cancelled', 'landed'].includes(statusKey)) {
     if (delay >= 15) tags.push({ kind: 'delay', text: `+${dur(delay)} · now ${fmt(f.est_out)}`, at: (ch.est_out && ch.est_out.at) || f.checked_at || '' });
     else if (ch.est_out && ch.est_out.from && Math.abs(Date.parse(ch.est_out.to) - Date.parse(ch.est_out.from)) >= 10 * 60000) tags.push({ kind: 'time', text: `Time changed · now ${fmt(ch.est_out.to)}`, at: ch.est_out.at });
     if (ch.gate_out && ch.gate_out.from && ch.gate_out.to === f.gate_out) tags.push({ kind: 'gate', text: `Gate ${ch.gate_out.from} → ${ch.gate_out.to}`, at: ch.gate_out.at });
@@ -1528,7 +1534,18 @@ function matchesFilter(v) {
 
 // ---------------- shared flight data: lookups ----------------
 const bestDep = (d) => d && (d.act_out || d.est_out || d.sched_out);
-const bestArr = (d) => d && (d.act_in || d.est_in || d.sched_in);
+// Best guess at arrival. If the departure is late and the airline hasn't updated the arrival,
+// assume the flight still takes its scheduled time: late departure + scheduled duration.
+const bestArr = (d) => {
+  if (!d) return null;
+  if (d.act_in) return d.act_in;
+  const given = d.est_in || d.sched_in || null;
+  const dep = bestDep(d);
+  const dur = d.sched_out && d.sched_in ? Date.parse(d.sched_in) - Date.parse(d.sched_out) : NaN;
+  const fromDep = dep && dur > 0 ? new Date(Date.parse(dep) + dur).toISOString() : null;
+  if (!given) return fromDep;
+  return fromDep && Date.parse(fromDep) > Date.parse(given) ? fromDep : given;
+};
 const dataKeys = () => ((S.config && S.config.keys) || []).filter((k) => k && k.key);
 
 // Every flight key (ident + date) any of my families tracks, with its ident/date.
@@ -2925,7 +2942,7 @@ async function seedDemo() {
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
 // Test hook (only with ?debug in the address).
-if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition };
+if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm };
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
