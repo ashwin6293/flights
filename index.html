@@ -299,6 +299,14 @@ details.past .card { opacity: .85; }
 .demo-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 8px 12px; border-radius: 12px; background: var(--card); border: 1.5px dashed var(--border); font-size: 12px; }
 .demo-bar .btn { flex: none; }
 
+/* "Best match" explanation on the flight page */
+.info-link { all: unset; cursor: pointer; color: var(--accent); font-weight: 700; text-decoration: underline dotted; text-underline-offset: 3px; }
+.info-link span { text-decoration: none; display: inline-block; margin-left: 1px; }
+.explain { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); font-size: 12px; line-height: 1.45; }
+.explain-h { font-weight: var(--heavy); font-size: 12.5px; margin-bottom: 4px; }
+.explain p { margin: 0 0 6px; }
+.explain p:last-child { margin: 0; color: var(--muted); }
+
 </style>
 <script>
   try { document.documentElement.dataset.theme = localStorage.getItem('ff_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm'); } catch (e) {}
@@ -1049,7 +1057,7 @@ return { DELETE, INC, slugify, newId, AppError, FirebaseDB, LocalDB, FIRESTORE_R
 })();
 
 // ===== providers.js =====
-const { tzOffsetMinutes, localToUtc, normalizeIdent, aviationstack, callsignFor, adsbPosition, demo } = (() => {
+const { tzOffsetMinutes, localToUtc, normalizeIdent, aviationstack, callsignFor, along, findPlane, demo } = (() => {
 // Flight data lookups, straight from the browser.
 //   Aviationstack (free 100/month per key, no card): route, times, delays,
 //     gates, terminals and baggage belts.
@@ -1154,36 +1162,100 @@ function callsignFor(ident) {
   return AIRLINE_ICAO[m[1]] ? AIRLINE_ICAO[m[1]] + m[2] : null;
 }
 
-// Community ADS-B networks (free, no key). Tries each until one answers.
-const ADSB_SOURCES = [
-  (cs) => `https://opendata.adsb.fi/api/v2/callsign/${cs}`,
-  (cs) => `https://api.airplanes.live/v2/callsign/${cs}`,
-  (cs) => `https://api.adsb.lol/v2/callsign/${cs}`,
+// Community ADS-B networks (free, no key). Each is tried in turn until one answers.
+const ADSB = [
+  { cs: (c) => `https://opendata.adsb.fi/api/v2/callsign/${c}`, hex: (h) => `https://opendata.adsb.fi/api/v2/hex/${h}`, area: (la, lo, nm) => `https://opendata.adsb.fi/api/v2/lat/${la}/lon/${lo}/dist/${nm}` },
+  { cs: (c) => `https://api.airplanes.live/v2/callsign/${c}`, hex: (h) => `https://api.airplanes.live/v2/hex/${h}`, area: (la, lo, nm) => `https://api.airplanes.live/v2/point/${la}/${lo}/${nm}` },
+  { cs: (c) => `https://api.adsb.lol/v2/callsign/${c}`, hex: (h) => `https://api.adsb.lol/v2/hex/${h}`, area: (la, lo, nm) => `https://api.adsb.lol/v2/point/${la}/${lo}/${nm}` },
+  { cs: (c) => `https://api.adsb.one/v2/callsign/${c}`, hex: (h) => `https://api.adsb.one/v2/hex/${h}`, area: (la, lo, nm) => `https://api.adsb.one/v2/point/${la}/${lo}/${nm}` },
 ];
-async function adsbPosition(callsign) {
-  const cs = encodeURIComponent(String(callsign).toUpperCase());
-  for (const src of ADSB_SOURCES) {
-    let data;
+
+// Returns { reached, ac[] }: reached is false when no network could be read from this phone.
+async function adsbQuery(kind, ...args) {
+  for (const src of ADSB) {
     try {
-      const res = await fetch(src(cs));
+      const res = await fetch(src[kind](...args));
       if (!res.ok) continue;
-      data = await res.json();
-    } catch {
-      continue; // blocked or offline: try the next network
-    }
-    const ac = (data.ac || data.aircraft || []).find((a) => typeof a.lat === 'number');
-    if (!ac) return null; // network answered: plane not visible right now
-    const onGround = ac.alt_baro === 'ground';
-    const seen = Number(ac.seen_pos ?? ac.seen ?? 0);
-    return {
-      lat: ac.lat, lon: ac.lon, onGround,
-      alt: onGround ? 0 : Math.round(Number(ac.alt_baro || ac.alt_geom || 0)),
-      speed: Math.round(Number(ac.gs || 0) * 1.852),
-      heading: ac.track != null ? Math.round(ac.track) : ac.true_heading != null ? Math.round(ac.true_heading) : null,
-      at: new Date(Date.now() - seen * 1000).toISOString(), fresh: seen < 600,
-    };
+      const data = await res.json();
+      return { reached: true, ac: (data.ac || data.aircraft || []).filter((a) => typeof a.lat === 'number') };
+    } catch { /* blocked or offline: try the next network */ }
   }
-  return null;
+  return { reached: false, ac: [] };
+}
+
+function toPos(ac) {
+  const onGround = ac.alt_baro === 'ground';
+  const seen = Number(ac.seen_pos ?? ac.seen ?? 0);
+  return {
+    lat: ac.lat, lon: ac.lon, onGround,
+    alt: onGround ? 0 : Math.round(Number(ac.alt_baro || ac.alt_geom || 0)),
+    speed: Math.round(Number(ac.gs || 0) * 1.852),
+    heading: ac.track != null ? Math.round(ac.track) : ac.true_heading != null ? Math.round(ac.true_heading) : null,
+    at: new Date(Date.now() - seen * 1000).toISOString(), fresh: seen < 600,
+  };
+}
+
+// ---- geometry (km, degrees) ----
+const R = 6371, rad = (d) => (d * Math.PI) / 180, deg = (r) => (r * 180) / Math.PI;
+const distKm = (a, b) => {
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+};
+const bearing = (a, b) => {
+  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
+  return (deg(Math.atan2(y, x)) + 360) % 360;
+};
+const angleDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+function along(a, b, f) { // point a fraction f of the way from a to b (great circle)
+  const d = distKm(a, b) / R;
+  if (d === 0) return { ...a };
+  const A = Math.sin((1 - f) * d) / Math.sin(d), B = Math.sin(f * d) / Math.sin(d);
+  const x = A * Math.cos(rad(a.lat)) * Math.cos(rad(a.lon)) + B * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon));
+  const y = A * Math.cos(rad(a.lat)) * Math.sin(rad(a.lon)) + B * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon));
+  const z = A * Math.sin(rad(a.lat)) + B * Math.sin(rad(b.lat));
+  return { lat: deg(Math.atan2(z, Math.hypot(x, y))), lon: deg(Math.atan2(y, x)) };
+}
+
+// Find the plane for a flight:
+//  1. by its transponder code (hex) if we matched it earlier,
+//  2. by callsign (e.g. IGO7293),
+//  3. otherwise by route: many Indian airlines fly with callsigns that don't match the flight number
+//     (IGO6YD for 6E 2367), so look for one of the airline's planes on the route, heading for the destination.
+// Returns { pos, hex, cs, how, reached }.
+async function findPlane({ hex, callsign, airline, from, to, expect, exclude = [] }) {
+  let reached = false;
+  const hit = (ac, how) => ({ pos: toPos(ac), hex: ac.hex, cs: String(ac.flight || '').trim(), how, reached: true });
+  if (hex) {
+    const r = await adsbQuery('hex', encodeURIComponent(hex)); reached ||= r.reached;
+    if (r.ac[0]) return hit(r.ac[0], 'hex');
+  }
+  if (callsign) {
+    const r = await adsbQuery('cs', encodeURIComponent(String(callsign).toUpperCase())); reached ||= r.reached;
+    if (r.ac[0]) return hit(r.ac[0], 'callsign');
+  }
+  if (airline && from && to && expect) {
+    const total = distKm(from, to);
+    const r = await adsbQuery('area', expect.lat.toFixed(3), expect.lon.toFixed(3), 250); reached ||= r.reached;
+    const skip = new Set(exclude.map((x) => String(x).toUpperCase()));
+    let best = null;
+    for (const ac of r.ac) {
+      const cs = String(ac.flight || '').trim().toUpperCase();
+      if (!cs.startsWith(airline) || skip.has(cs) || skip.has(String(ac.hex).toUpperCase())) continue;
+      if (/^\d+$/.test(cs.slice(airline.length))) continue; // IGO309 is flight 6E 309; only coded callsigns (IGO6YD) can be another flight
+      if (ac.alt_baro === 'ground' || Number(ac.alt_baro) < 1500) continue;
+      const here = { lat: ac.lat, lon: ac.lon };
+      const fromHere = distKm(from, here), toHere = distKm(here, to);
+      const offRoute = fromHere + toHere - total; // extra km compared with flying straight
+      if (offRoute > 60) continue;
+      const trk = ac.track ?? ac.true_heading;
+      if (trk == null || angleDiff(trk, bearing(here, to)) > 40) continue;
+      const score = offRoute + distKm(here, expect) * 0.15 + angleDiff(trk, bearing(here, to));
+      if (!best || score < best.score) best = { ac, score };
+    }
+    if (best) return hit(best.ac, 'route');
+  }
+  return { pos: null, reached };
 }
 
 // ---------- Demo data ----------
@@ -1222,7 +1294,7 @@ function demo(ident, date, airports, todayKey) {
   return { found: true, data: out };
 }
 
-return { tzOffsetMinutes, localToUtc, normalizeIdent, aviationstack, callsignFor, adsbPosition, demo };
+return { tzOffsetMinutes, localToUtc, normalizeIdent, aviationstack, callsignFor, along, findPlane, demo };
 })();
 
 // ===== main.js =====
@@ -1349,6 +1421,7 @@ function flightRow(fid, flid, f) {
     pos_lat: p ? p.lat : null, pos_lon: p ? p.lon : null, pos_alt: p ? p.alt : null, pos_speed: p ? p.speed : null, pos_heading: p ? p.heading : null, pos_at: p ? p.at : null,
     people: (f.people || []).map((pid) => ({ id: pid, seat: (f.seats || {})[pid] || null })),
     checked_at: c.fetchedAt || null, notice: c.notice || null, lookup_note: c.note || null,
+    pos_note: c.posNote || null, pos_checked: c.posCheckedAt || null, pos_how: (c.adsb && c.adsb.how) || null, pos_cs: (c.adsb && c.adsb.cs) || null,
     track: (c.track || []).map((q) => (Array.isArray(q) ? q : [q.lat, q.lon])), events, changes: c.changes || {},
   };
 }
@@ -1429,7 +1502,7 @@ function vm(f) {
     statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos, tags,
     heading: f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
     track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id),
-    notice: f.notice, note: waitNote, checkedAt: f.checked_at, famNames: [fam(f.fid) ? fam(f.fid).name : ''],
+    notice: f.notice, note: waitNote, checkedAt: f.checked_at, bestMatch: f.pos_how === 'route', famNames: [fam(f.fid) ? fam(f.fid).name : ''],
   };
 }
 
@@ -1610,9 +1683,28 @@ async function updatePosition(key, now) {
   const d = c.data;
   const cs = d.ident_icao || callsignFor(c.ident);
   const ch = { posCheckedAt: nowIso() };
-  const p = cs ? await adsbPosition(cs) : null;
+  // Where the plane should be now, for matching by route when the callsign doesn't match the flight number.
+  const A = S.airports[d.origin], B = S.airports[d.dest];
+  const from = A && { lat: A[3], lon: A[4] }, to = B && { lat: B[3], lon: B[4] };
+  const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
+  let expect = null;
+  if (from && to && !isNaN(dep) && now > dep) {
+    const f = isNaN(arr) || arr <= dep ? 0.3 : Math.min(0.95, Math.max(0.05, (now - dep) / (arr - dep)));
+    expect = along(from, to, f);
+  }
+  // Planes already matched to my other flights can't be this one.
+  const exclude = [];
+  for (const [k, o] of Object.entries(S.cache)) {
+    if (k === key || !o || !o.adsb) continue;
+    if (o.adsb.hex) exclude.push(o.adsb.hex);
+    if (o.adsb.cs) exclude.push(o.adsb.cs);
+  }
+  const airline = (cs && /^[A-Z]{3}/.test(cs) && cs.slice(0, 3)) || null;
+  const r = await findPlane({ hex: c.adsb && c.adsb.hex, callsign: cs, airline, from, to, expect, exclude });
+  const p = r.pos;
+  ch.posNote = p ? null : r.reached ? 'Not seen by the free tracking networks yet' : "Couldn't reach the free tracking networks from this phone";
   if (p) {
-    const arr = Date.parse(bestArr(d));
+    ch.adsb = { hex: r.hex || null, cs: r.cs || null, how: r.how === 'hex' && c.adsb ? c.adsb.how : r.how };
     const data = { ...d, position: p };
     if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.status = 'departed'; }
     if (data.act_out && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && (isNaN(arr) || Math.abs(now - arr) < 2 * 3600e3)) {
@@ -1765,7 +1857,43 @@ function scheduleRender() {
 }
 
 // ---------------- routing ----------------
-function go(hash) { if (location.hash !== hash) location.hash = hash; else route(); }
+// ---------------- navigation ----------------
+// Each history entry remembers how deep it is (history.state.d; the first screen is 0), so
+// "back" and "home" can step back through history instead of adding new entries. That keeps
+// the phone's back button from looping between screens.
+const depth = () => (history.state && history.state.d) || 0;
+function onNav() {
+  if (!location.hash.startsWith('#/flight/')) S.editTravellers = false;
+  S.menuOpen = false; S.whyMatch = false;
+  route();
+}
+function go(hash, { replace = false } = {}) {
+  if (hash === '#/' || hash === '#') return goHome();
+  if (location.hash === hash) return route();
+  if (replace) history.replaceState({ d: depth() }, '', hash);
+  else history.pushState({ d: depth() + 1 }, '', hash);
+  onNav();
+}
+function goHome() {
+  const d = depth();
+  if (d > 0) { S.after = '#/'; history.go(-d); return; }
+  if (location.hash !== '#/') history.replaceState({ d: 0 }, '', '#/');
+  onNav();
+}
+// After saving: show a screen with only Home behind it (so back doesn't return to the form).
+function goFromHome(hash) {
+  const d = depth();
+  if (d > 0) { S.after = '#/'; S.thenPush = hash; history.go(-d); return; }
+  if (location.hash !== '#/') history.replaceState({ d: 0 }, '', '#/');
+  history.pushState({ d: 1 }, '', hash);
+  S.lastDepth = 1;
+  onNav();
+}
+// In-app back arrow: same as the phone's back button, or to the given screen if there's nothing to go back to.
+function goBack(fallback) {
+  if (depth() > 0) { history.back(); return; }
+  go(fallback, { replace: true });
+}
 
 function cleanup() {
   S.maps.forEach((m) => { try { m.remove(); } catch { /* gone */ } });
@@ -1822,9 +1950,20 @@ function famSwitcher() {
     ${S.menuOpen ? `<div class="menu" role="menu">${items}</div>` : ''}</div>`;
 }
 
+// Shown when the plane was found by route rather than by its flight number.
+function whyMatchBox(flight, v) {
+  const usual = callsignFor(flight.ident);
+  const plane = v.airline ? `the ${esc(v.airline)} plane` : 'the plane';
+  return `<div class="explain">
+    <div class="explain-h">Why “best match”?</div>
+    <p>This plane isn't broadcasting its flight number${usual ? ` (${esc(usual)})` : ''}, so we're showing ${plane} flying this route right now${flight.pos_cs ? ` (<b>${esc(flight.pos_cs)}</b>)` : ''}.</p>
+    <p>It's almost always right. Times, delays and gates aren't affected.</p>
+  </div>`;
+}
+
 function updatedLine(v) {
   const bits = [];
-  if (v.pos && v.pos.at) bits.push(`Position ${ago(v.pos.at)}`);
+  if (v.pos && v.pos.at) bits.push(`Position ${ago(v.pos.at)}${v.bestMatch ? ' · best match' : ''}`);
   if (v.checkedAt) bits.push(`times checked ${ago(v.checkedAt)}`);
   if (!bits.length) return '';
   const t = bits.join(' · ');
@@ -1990,7 +2129,10 @@ function renderDetail(fid, flid) {
     ${v.tags.length ? `<div class="tags" style="margin:4px 0 10px">${v.tags.map((t) => `<span class="chg ${t.kind}">${esc(t.text)}</span>`).join('')}</div>` : ''}
     ${v.oPt && v.dPt ? `<div class="bigmap" data-map="${fid}/${flid}" data-interactive="1"></div>` : ''}
     ${v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
-      <div class="small-line" style="margin-top:2px">Position updated ${ago(v.pos.at)} (${fmt(v.pos.at)} IST)${seenAgo > 15 ? ' · gaps are normal over the sea' : ''}</div>` : ''}
+      <div class="small-line" style="margin-top:2px">Position updated ${ago(v.pos.at)} (${fmt(v.pos.at)} IST)${seenAgo > 15 ? ' · gaps are normal over the sea' : ''}${flight.pos_how === 'route' ? ` · <button class="info-link" data-act="why-match" aria-expanded="${!!S.whyMatch}">Best match <span aria-hidden="true">ⓘ</span></button>` : ''}</div>
+      ${flight.pos_how === 'route' && S.whyMatch ? whyMatchBox(flight, v) : ''}`
+    : flight.pos_note && inAirWindow({ status: flight.status, sched_out: flight.sched_out, est_out: flight.est_out, act_out: flight.act_out, sched_in: flight.sched_in, est_in: flight.est_in, act_in: flight.act_in }, Date.now())
+      ? `<div class="small-line" style="margin-top:10px">${ICON.pin} ${esc(flight.pos_note)}${flight.pos_checked ? ` (checked ${ago(flight.pos_checked)})` : ''}</div>` : ''}
     <section class="panel">
       <div class="h-row" style="justify-content:space-between;align-items:baseline"><div style="font-size:15px;font-weight:var(--heavy)">${esc(headline)}</div>
         ${v.statusKey === 'air' ? `<div style="font-weight:800;color:var(--accent-text)">${Math.round(v.progress * 100)}%</div>` : ''}</div>
@@ -2107,7 +2249,7 @@ async function submitAdd(form) {
     const r = await addFlight({ fid: S.addFam, ident: S.addIdent, date: S.addDate, people: [...S.addPicked] });
     S.addIdent = S.addDate = null; S.addPicked = null;
     toast(r.merged ? 'Added to the existing flight' : 'Flight added');
-    go(`#/flight/${r.fid}/${r.id}`);
+    goFromHome(`#/flight/${r.fid}/${r.id}`);
   } catch (e) {
     toast(e.message);
     btn.disabled = false; btn.textContent = 'Add flight';
@@ -2210,7 +2352,7 @@ async function confirmAdd(again) {
       first = first || r;
     }
     S.scan = null;
-    if (again) { toast('Added. Scan the next pass.'); go('#/scan'); } else go(`#/flight/${first.fid}/${first.id}`);
+    if (again) { toast('Added. Scan the next pass.'); go('#/scan', { replace: true }); } else goFromHome(`#/flight/${first.fid}/${first.id}`);
   } catch (e) { toast(e.message); }
 }
 
@@ -2543,7 +2685,7 @@ document.addEventListener('click', async (e) => {
       case 'pick-family': S.current = id; ls.set('ff_current', id); S.menuOpen = false; S.filter = 'all'; return route();
       case 'filter':
         S.filter = S.filter === id && id !== 'all' ? 'all' : id;
-        if (location.hash.includes('?')) history.replaceState(null, '', '#/');
+        if (location.hash.includes('?')) history.replaceState(history.state, '', '#/');
         return renderHome();
       case 'theme': return setTheme(S.theme === 'dark' ? 'warm' : 'dark');
       case 'set-theme': return setTheme(el.dataset.theme);
@@ -2626,6 +2768,8 @@ document.addEventListener('click', async (e) => {
       }
       case 'leave-family': return leaveFamily(id);
       case 'delete-family': return deleteFamily(id);
+      case 'why-match':
+        S.whyMatch = !S.whyMatch; return route();
       case 'install': {
         const pr = S.installPrompt; if (!pr) return;
         S.installPrompt = null; pr.prompt();
@@ -2647,7 +2791,7 @@ document.addEventListener('click', async (e) => {
         if (!confirm('Leave the demo? Its sample data is removed from this phone.')) return;
         localStorage.removeItem('ff_demo_db');
         for (const k of ['ff_mode', 'ff_fams', 'ff_current', 'ff_notified', 'ff_seen']) ls.set(k, null);
-        location.hash = '#/'; location.reload();
+        history.replaceState({ d: 0 }, '', '#/'); location.reload();
         return;
       }
     }
@@ -2685,7 +2829,32 @@ document.addEventListener('submit', async (e) => {
 });
 
 $file.addEventListener('change', () => onUpload($file.files[0]));
-window.addEventListener('hashchange', () => { if (!location.hash.startsWith('#/flight/')) S.editTravellers = false; S.menuOpen = false; route(); });
+// A plain link was followed: give the new entry its depth.
+window.addEventListener('hashchange', () => {
+  if (!history.state) history.replaceState({ d: (S.lastDepth || 0) + 1 }, '', location.hash);
+  S.lastDepth = depth();
+  if (S.after) return; // popstate below handles "go home"
+  if (S.homeAt && Date.now() - S.homeAt < 800) { S.homeAt = 0; return; } // already shown by popstate
+  onNav();
+});
+window.addEventListener('popstate', () => {
+  if (history.state) S.lastDepth = depth();
+  if (!S.after) return;
+  const target = S.after; S.after = null;
+  // The first screen might not be home (e.g. opened from an alert): turn it into home.
+  if (location.hash !== target) history.replaceState({ d: 0 }, '', target);
+  S.lastDepth = 0; S.homeAt = Date.now();
+  if (S.thenPush) { history.pushState({ d: 1 }, '', S.thenPush); S.thenPush = null; S.lastDepth = 1; }
+  onNav();
+});
+// Links: "Back" arrows step back; links to home go back to the first screen.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#"]');
+  if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey) return;
+  const href = a.getAttribute('href');
+  if ((a.getAttribute('aria-label') || '').startsWith('Back')) { e.preventDefault(); goBack(href); return; }
+  if (href === '#/' || href === '#') { e.preventDefault(); if (location.hash === '#/') route(); else goHome(); }
+}, true);
 // Every minute: fetch what's due, and refresh the "lands in" / "updated … ago" text.
 setInterval(() => { refreshDue(); const p = location.hash.replace(/^#/, '').split('?')[0]; if (!document.hidden && (p === '/' || p === '') && S.ready && !S.menuOpen) route(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDue(); });
@@ -2756,7 +2925,7 @@ async function seedDemo() {
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
 // Test hook (only with ?debug in the address).
-if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route };
+if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition };
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -2778,7 +2947,9 @@ if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshD
     $app.innerHTML = `<div class="center"><h1>Can't connect</h1><p class="muted">${esc(e.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div>`;
     return;
   }
-  if (!location.hash || location.hash === '#') history.replaceState(null, '', '#/');
+  if (!location.hash || location.hash === '#') history.replaceState({ d: 0 }, '', '#/');
+  else if (!history.state) history.replaceState({ d: 0 }, '', location.hash);
+  S.lastDepth = depth();
   route();
 })();
 
