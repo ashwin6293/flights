@@ -1122,20 +1122,29 @@ async function aviationstack(ident, date, key) {
     data = await jsonp(url);
   }
   if (data.error) { const e = new Error('Aviationstack: ' + (data.error.message || data.error.code)); e.code = data.error.code || ''; throw e; }
-  const f = (data.data || []).find((x) => x.flight_date === date);
+  // One flight can be listed several times: once by the airline that flies it and once per partner that
+  // sells seats on it (6E 5183 is also sold as a Virgin Atlantic flight). Use the airline that flies it.
+  const want = String(ident).toUpperCase();
+  const sameDay = (data.data || []).filter((x) => x.flight_date === date);
+  const f = sameDay.find((x) => !x.flight?.codeshared && String(x.flight?.iata || '').toUpperCase() === want)
+    || sameDay.find((x) => !x.flight?.codeshared) || sameDay[0];
   if (!f) return { found: false, reason: 'not_found' };
+  const op = f.flight?.codeshared || null; // a partner's listing: take the real airline from it
   const dt = f.departure?.timezone || 'UTC', at = f.arrival?.timezone || 'UTC';
   // Aviationstack's times are airport-local even though they end in +00:00.
   const loc = (v, tz) => (v ? localToUtc(String(v).slice(0, 16), tz) : null);
   const out = blank();
-  out.airline = f.airline?.name || null;
+  const title = (t) => String(t || '').replace(/\b\w/g, (c) => c.toUpperCase()) || null;
+  const NAMES = { '6E': 'IndiGo', AI: 'Air India', IX: 'Air India Express', QP: 'Akasa Air', SG: 'SpiceJet', UK: 'Vistara', I5: 'AIX Connect' };
+  out.airline = op ? NAMES[String(op.airline_iata || '').toUpperCase()] || title(op.airline_name) : f.airline?.name || null;
   out.origin = f.departure?.iata || null; out.dest = f.arrival?.iata || null;
   out.sched_out = loc(f.departure?.scheduled, dt); out.est_out = loc(f.departure?.estimated, dt); out.act_out = loc(f.departure?.actual, dt);
   out.sched_in = loc(f.arrival?.scheduled, at); out.est_in = loc(f.arrival?.estimated, at); out.act_in = loc(f.arrival?.actual, at);
   out.gate_out = f.departure?.gate || null; out.terminal_out = f.departure?.terminal || null;
   out.gate_in = f.arrival?.gate || null; out.terminal_in = f.arrival?.terminal || null; out.baggage = f.arrival?.baggage || null;
   out.aircraft = f.aircraft?.iata || null;
-  out.ident_icao = f.flight?.icao || null;
+  out.ident_icao = String((op ? op.flight_icao : f.flight?.icao) || '').toUpperCase() || null;
+  out.hex = f.aircraft?.icao24 ? String(f.aircraft.icao24).toLowerCase() : null; // the plane's transponder code, when given
   if (f.live && f.live.latitude != null) {
     out.position = { lat: f.live.latitude, lon: f.live.longitude, heading: Math.round(f.live.direction || 0), alt: Math.round((f.live.altitude || 0) * 3.281),
       speed: Math.round(f.live.speed_horizontal || 0), at: f.live.updated ? new Date(f.live.updated).toISOString() : new Date().toISOString(), fresh: true };
@@ -1411,8 +1420,11 @@ function flightRow(fid, flid, f) {
   const d = c.data || {};
   const p = d.position || null;
   const events = [...(f.events || []), ...(c.events || [])].sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  // Data saved from a partner airline's listing (before this was fixed) shows the wrong airline: hide it.
+  const own = callsignFor(f.ident);
+  const wrongAirline = own && d.ident_icao && own.slice(0, 3) !== String(d.ident_icao).slice(0, 3);
   return {
-    id: flid, fid, key, ident: f.ident, flight_date: f.date, airline: d.airline || null,
+    id: flid, fid, key, ident: f.ident, flight_date: f.date, airline: wrongAirline ? null : d.airline || null,
     origin: d.origin || f.from || null, dest: d.dest || f.to || null,
     sched_out: d.sched_out || null, est_out: d.est_out || null, act_out: d.act_out || null,
     sched_in: d.sched_in || null, est_in: d.est_in || null, act_in: d.act_in || null,
@@ -1698,7 +1710,9 @@ function inAirWindow(d, now) {
 async function updatePosition(key, now) {
   const c = S.cache[key];
   const d = c.data;
-  const cs = d.ident_icao || callsignFor(c.ident);
+  // Callsign from the flight number the family typed (6E5183 -> IGO5183); older saved data may hold a partner airline's code.
+  const own = callsignFor(c.ident);
+  const cs = own && d.ident_icao && own.slice(0, 3) !== d.ident_icao.slice(0, 3) ? own : d.ident_icao || own;
   const ch = { posCheckedAt: nowIso() };
   // Where the plane should be now, for matching by route when the callsign doesn't match the flight number.
   const A = S.airports[d.origin], B = S.airports[d.dest];
@@ -1717,7 +1731,7 @@ async function updatePosition(key, now) {
     if (o.adsb.cs) exclude.push(o.adsb.cs);
   }
   const airline = (cs && /^[A-Z]{3}/.test(cs) && cs.slice(0, 3)) || null;
-  const r = await findPlane({ hex: c.adsb && c.adsb.hex, callsign: cs, airline, from, to, expect, exclude });
+  const r = await findPlane({ hex: (c.adsb && c.adsb.hex) || d.hex || null, callsign: cs, airline, from, to, expect, exclude });
   const p = r.pos;
   ch.posNote = p ? null : r.reached ? 'Not seen by the free tracking networks yet' : "Couldn't reach the free tracking networks from this phone";
   if (p) {
