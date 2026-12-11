@@ -307,6 +307,10 @@ details.past .card { opacity: .85; }
 .explain p { margin: 0 0 6px; }
 .explain p:last-child { margin: 0; color: var(--muted); }
 
+/* Estimated plane: hollow, like FlightAware / Flightradar24 out of coverage */
+.plane-icon.est { background: var(--card) !important; color: var(--accent) !important; border: 2px dashed var(--accent); box-shadow: none !important; opacity: .9; }
+.est-label { font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); white-space: nowrap; text-shadow: 0 0 3px var(--card), 0 0 3px var(--card), 0 0 3px var(--card); }
+
 </style>
 <script>
   try { document.documentElement.dataset.theme = localStorage.getItem('ff_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm'); } catch (e) {}
@@ -514,14 +518,14 @@ function bearing(a, b) {
 
 const PLANE_PATH = 'M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z';
 
-function planeIcon(heading, size = 30) {
+function planeIcon(heading, size = 30, est = false) {
   // The plane drawing points north-east (45°); turn it to the real heading.
   const rot = Math.round((heading || 0) - 45);
   return L.divIcon({
     className: '',
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
-    html: `<div class="plane-icon" style="width:${size}px;height:${size}px"><svg width="${size * 0.6}" height="${size * 0.6}" viewBox="0 0 24 24" style="transform:rotate(${rot}deg)" aria-hidden="true"><path d="${PLANE_PATH}" fill="currentColor"/></svg></div>`,
+    html: `<div class="plane-icon${est ? ' est' : ''}" style="width:${size}px;height:${size}px"><svg width="${size * 0.6}" height="${size * 0.6}" viewBox="0 0 24 24" style="transform:rotate(${rot}deg)" aria-hidden="true"><path d="${PLANE_PATH}" fill="currentColor"/></svg></div>`,
   });
 }
 
@@ -552,17 +556,29 @@ function drawFlight(el, vm, { interactive = false, theme = 'warm' } = {}) {
   // Fix longitude wrap of the plane relative to the line.
   if (pos) { while (pos[1] - full[0][1] > 180) pos[1] -= 360; while (pos[1] - full[0][1] < -180) pos[1] += 360; }
 
+  const est = vm.pos && vm.pos.estimated;
   if (pos) {
-    // Path still to fly: dashed. Path flown: the recorded track, else a line from origin.
+    // Path still to fly: dashed.
     L.polyline(greatCircle(pos, full[full.length - 1], 40), { color: style.accent, weight: 2, opacity: 0.55, dashArray: '5 7' }).addTo(map);
-    const flown = vm.track && vm.track.length > 1 ? [full[0], ...vm.track, pos] : greatCircle(full[0], pos, 40);
-    L.polyline(flown, { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
+    if (est) {
+      // Seen part: solid. Estimated part (since it was last seen, or since take-off): dotted.
+      const seen = vm.pos.seenPt;
+      if (seen) L.polyline(vm.track && vm.track.length > 1 ? [full[0], ...vm.track, seen] : greatCircle(full[0], seen, 40), { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
+      L.polyline(greatCircle(seen || full[0], pos, 30), { color: style.accent, weight: 3.5, opacity: 0.8, dashArray: '1 7', lineCap: 'round' }).addTo(map);
+    } else {
+      // Path flown: the recorded track, else a line from origin.
+      const flown = vm.track && vm.track.length > 1 ? [full[0], ...vm.track, pos] : greatCircle(full[0], pos, 40);
+      L.polyline(flown, { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
+    }
   } else {
     L.polyline(full, { color: style.accent, weight: 2.5, opacity: 0.7, dashArray: '5 7' }).addTo(map);
   }
   airportDot(map, full[0], vm.o, false, style);
   airportDot(map, full[full.length - 1], vm.d, true, style);
-  if (pos) L.marker(pos, { icon: planeIcon(vm.heading, interactive ? 30 : 24), interactive: false, zIndexOffset: 500 }).addTo(map);
+  if (pos) {
+    L.marker(pos, { icon: planeIcon(vm.heading, interactive ? 30 : 24, est), interactive: false, zIndexOffset: 500 }).addTo(map);
+    if (est) L.marker(pos, { icon: L.divIcon({ className: 'est-label', html: 'Estimated', iconSize: [64, 14], iconAnchor: interactive ? [-18, 7] : [-14, 7] }), interactive: false, zIndexOffset: 600 }).addTo(map);
+  } else if (vm.notOff) L.marker(full[0], { icon: planeIcon(bearing(full[0], full[1]), interactive ? 26 : 22, true), interactive: false, zIndexOffset: 500 }).addTo(map);
   else if (vm.statusKey === 'landed') L.marker(full[full.length - 1], { icon: planeIcon(bearing(full[full.length - 2], full[full.length - 1]), 26), interactive: false }).addTo(map);
 
   const bounds = L.latLngBounds(full);
@@ -1461,7 +1477,26 @@ function vm(f) {
   const inAir = f.status === 'departed' && !assumedLanded;
   const delay = !f.act_out && f.est_out && f.sched_out ? Math.round((Date.parse(f.est_out) - Date.parse(f.sched_out)) / 60000) : 0;
   const oPt = O ? [O[3], O[4]] : null, dPt = D ? [D[3], D[4]] : null;
-  const pos = inAir && f.pos_lat != null ? { lat: f.pos_lat, lon: f.pos_lon, alt: f.pos_alt, speed: f.pos_speed, at: f.pos_at } : null;
+  // Position. A tracker sighting from the last 15 min is shown as is. Otherwise, while the plane is known to be
+  // flying (the flight data says so, or a tracker saw it take off), estimate where it should be: from where it was
+  // last seen (or the departure airport) towards the destination, by time. Like Flightradar24 / FlightAware.
+  const seen = f.pos_lat != null && f.pos_at ? { lat: f.pos_lat, lon: f.pos_lon, alt: f.pos_alt, speed: f.pos_speed, at: f.pos_at } : null;
+  const seenMins = seen ? (now - Date.parse(seen.at)) / 60000 : Infinity;
+  let pos = null;
+  if (inAir && seen && seenMins <= 15) pos = seen;
+  else if (inAir && oPt && dPt && arr) {
+    const seenAir = seen && seen.alt > 0 ? seen : null;
+    const from = seenAir ? { lat: seenAir.lat, lon: seenAir.lon } : { lat: oPt[0], lon: oPt[1] };
+    const t0 = seenAir ? Date.parse(seenAir.at) : Date.parse(f.act_out || dep);
+    const t1 = Date.parse(arr);
+    if (!isNaN(t0) && t1 > t0) {
+      const fr = Math.min(0.97, Math.max(0.01, (now - t0) / (t1 - t0)));
+      const p = along(from, { lat: dPt[0], lon: dPt[1] }, fr);
+      pos = { lat: p.lat, lon: p.lon, estimated: true, seenAt: seenAir ? seenAir.at : null, seenPt: seenAir ? [seenAir.lat, seenAir.lon] : null };
+    }
+  }
+  // Departure time has passed but nothing shows the plane took off: it may be delayed on the ground.
+  const notOff = !inAir && !['landed', 'cancelled', 'diverted'].includes(f.status) && !assumedLanded && dep && now > Date.parse(dep) + 15 * 60000;
 
   let statusKey = 'ok', label = 'On schedule', cls = 'st-ok';
   if (f.status === 'cancelled') [statusKey, label, cls] = ['cancelled', 'Cancelled', 'st-bad'];
@@ -1470,13 +1505,14 @@ function vm(f) {
   else if (inAir) [statusKey, label, cls] = ['air', 'In the air', 'st-air'];
   else if (f.status === 'pending' || !dep) [statusKey, label, cls] = ['pending', 'Waiting for times', 'st-idle'];
   else if (delay >= 15) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
+  if (notOff && statusKey === 'ok') [label, cls] = ['Awaiting take-off', 'st-idle'];
 
   let progress = 0;
   if (inAir) {
     if (pos && oPt && dPt) {
       const a = distanceKm(oPt, [pos.lat, pos.lon]), b = distanceKm([pos.lat, pos.lon], dPt);
       progress = a / (a + b || 1);
-    } else if (f.act_out && arr) progress = (Date.now() - Date.parse(f.act_out)) / (Date.parse(arr) - Date.parse(f.act_out));
+    } else if ((f.act_out || dep) && arr) progress = (now - Date.parse(f.act_out || dep)) / (Date.parse(arr) - Date.parse(f.act_out || dep));
     progress = Math.min(0.99, Math.max(0.01, progress));
   } else if (statusKey === 'landed') progress = 1;
   const landsIn = arr ? Math.round((Date.parse(arr) - Date.now()) / 60000) : null;
@@ -1487,6 +1523,7 @@ function vm(f) {
   else if (statusKey === 'landed') mid = assumedLanded ? 'Landed (est.)' : 'Landed';
   else if (statusKey === 'cancelled') mid = '';
   else if (departsIn != null && departsIn > 0 && departsIn < 24 * 60) mid = `Departs in ${dur(departsIn)}`;
+  else if (notOff) mid = 'Not seen taking off yet';
   else if (departsIn != null && departsIn <= 0) mid = 'Departing';
 
   const local = [];
@@ -1517,10 +1554,10 @@ function vm(f) {
   return {
     f, id: f.id, fid: f.fid, key: f.key, code: pretty(f.ident), airline: f.airline || '', o: f.origin || '???', d: f.dest || '???', oCity, dCity, oTz, dTz,
     dep, arr, depText: fmt(dep), arrText: fmt(arr), plus: dep && arr && dayKey(arr) > dayKey(dep) ? '+1' : '',
-    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos, tags,
-    heading: f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
+    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos, tags, notOff,
+    heading: pos && pos.estimated && dPt ? bearing([pos.lat, pos.lon], dPt) : f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
     track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id),
-    notice: f.notice, note: waitNote, checkedAt: f.checked_at, bestMatch: f.pos_how === 'route', famNames: [fam(f.fid) ? fam(f.fid).name : ''],
+    notice: f.notice, note: waitNote, checkedAt: f.checked_at, bestMatch: f.pos_how === 'route' && !!pos && !pos.estimated, famNames: [fam(f.fid) ? fam(f.fid).name : ''],
   };
 }
 
@@ -1981,6 +2018,16 @@ function famSwitcher() {
     ${S.menuOpen ? `<div class="menu" role="menu">${items}</div>` : ''}</div>`;
 }
 
+// "trackers haven't seen it since 18:04 near Bangalore" / "trackers haven't seen it yet"
+function estSeenText(v) {
+  const p = v.pos;
+  if (!p.seenAt) return "trackers haven't seen it yet, so this is where it should be";
+  let near = '';
+  if (p.seenPt && v.oPt && distanceKm(p.seenPt, v.oPt) < 60) near = ` near ${esc(v.oCity)}`;
+  else if (p.seenPt && v.dPt && distanceKm(p.seenPt, v.dPt) < 60) near = ` near ${esc(v.dCity)}`;
+  return `trackers haven't seen it since ${fmt(p.seenAt)} IST${near}, so this is where it should be`;
+}
+
 // Shown when the plane was found by route rather than by its flight number.
 function whyMatchBox(flight, v) {
   const usual = callsignFor(flight.ident);
@@ -1994,7 +2041,8 @@ function whyMatchBox(flight, v) {
 
 function updatedLine(v) {
   const bits = [];
-  if (v.pos && v.pos.at) bits.push(`Position ${ago(v.pos.at)}${v.bestMatch ? ' · best match' : ''}`);
+  if (v.pos && v.pos.estimated) bits.push(v.pos.seenAt ? `Estimated position · last seen ${fmt(v.pos.seenAt)}` : 'Estimated position · not seen by trackers yet');
+  else if (v.pos && v.pos.at) bits.push(`Position ${ago(v.pos.at)}${v.bestMatch ? ' · best match' : ''}`);
   if (v.checkedAt) bits.push(`times checked ${ago(v.checkedAt)}`);
   if (!bits.length) return '';
   const t = bits.join(' · ');
@@ -2006,7 +2054,7 @@ const famTag = (v) => (isAllView() ? `<span class="fam-tag">${esc(v.famNames.joi
 
 function todayCard(v) {
   const t = v.travellers.map((p) => `<span class="tchip">${avatar(p, 'sm')}${esc(p.name)}${p.is_guest ? ' · guest' : ''}</span>`).join('');
-  const over = v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}">${ICON.pin}<span>Locating…</span></div>` : '';
+  const over = v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}"${v.pos.estimated ? ' data-est="1"' : ''}>${ICON.pin}<span>Locating…</span></div>` : '';
   const href = `#/flight/${v.fid}/${v.id}`;
   return `<div class="card">
     <div class="h-row"><a class="grow card-link" href="${href}"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:11px">${esc(v.airline)} ${famTag(v)}</div></a>
@@ -2115,7 +2163,9 @@ async function fillPlaceNames() {
     const [lat, lon] = el.dataset.over.split(',').map(Number);
     const p = describePlace(lat, lon);
     const span = el.querySelector('span');
-    if (p && span) span.textContent = el.dataset.long ? p.text : p.short;
+    let t = p && (el.dataset.long ? p.text : p.short);
+    if (t && el.dataset.est) t = 'Probably ' + t.charAt(0).toLowerCase() + t.slice(1);
+    if (t && span) span.textContent = t;
   }
 }
 
@@ -2159,7 +2209,9 @@ function renderDetail(fid, flid) {
     </div>
     ${v.tags.length ? `<div class="tags" style="margin:4px 0 10px">${v.tags.map((t) => `<span class="chg ${t.kind}">${esc(t.text)}</span>`).join('')}</div>` : ''}
     ${v.oPt && v.dPt ? `<div class="bigmap" data-map="${fid}/${flid}" data-interactive="1"></div>` : ''}
-    ${v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
+    ${v.pos && v.pos.estimated ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" data-est="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
+      <div class="small-line" style="margin-top:2px">Estimated position · ${estSeenText(v)}</div>`
+    : v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
       <div class="small-line" style="margin-top:2px">Position updated ${ago(v.pos.at)} (${fmt(v.pos.at)} IST)${seenAgo > 15 ? ' · gaps are normal over the sea' : ''}${flight.pos_how === 'route' ? ` · <button class="info-link" data-act="why-match" aria-expanded="${!!S.whyMatch}">Best match <span aria-hidden="true">ⓘ</span></button>` : ''}</div>
       ${flight.pos_how === 'route' && S.whyMatch ? whyMatchBox(flight, v) : ''}`
     : flight.pos_note && inAirWindow({ status: flight.status, sched_out: flight.sched_out, est_out: flight.est_out, act_out: flight.act_out, sched_in: flight.sched_in, est_in: flight.est_in, act_in: flight.act_in }, Date.now())
