@@ -1,125 +1,213 @@
 # Family Flights: GitHub Pages version
 
-A shared family flight tracker that is just a web page. No server and no card details.
+A shared flight tracker for families. It's just a web page: no server and no card details.
 
 **What you need (all free, no card):**
 
 | What | Used for | Free amount |
 |---|---|---|
 | GitHub account | Hosting the page (GitHub Pages) | Unlimited for a public repo |
-| Firebase project (Spark plan) | Sharing the family's flights between phones | 50,000 reads and 20,000 writes a day |
-| Aviationstack key | Route, times, delays, gate, terminal, baggage belt | 100 lookups a month |
+| Firebase project (Spark plan) | Families, people and flights shared between phones | 50,000 reads and 20,000 writes a day |
+| Aviationstack key(s) | Route, times, delays, gate, terminal, baggage belt | 100 lookups a month per key; add backup keys |
 | Live plane position | adsb.fi / airplanes.live / adsb.lol: free, **no key or sign-up** | Unlimited (about every 5 min per flight) |
-| AirLabs key (optional) | Only if you already have one (new sign-ups are on a waiting list) | 1,000 lookups a month |
 
 Want to look around first? Open the page and tap **Try the demo**. It needs no keys or accounts.
 
 ---
 
-## 1. Get the free flight data key
+## Setup, in order
 
-1. Go to https://aviationstack.com/signup/free and choose the **Free** plan (100 requests a month). Fill in name, email and password. No card is needed.
-2. Confirm your email, log in, and copy the **API Access Key** from the dashboard.
+### 1. Firebase: turn on anonymous sign-in (new in v2)
 
-Keep it handy; you'll paste it into the app in step 5. Live plane positions need no key at all.
+Each phone signs in quietly, with no email and no password. This is how the database knows who is a member or admin of a family.
 
-## 2. Create the family space (Firebase, about 5 minutes)
+1. Go to https://console.firebase.google.com and open your project (`family-flights-b5ea0`).
+2. In the left menu, open **Build → Authentication → Get started**.
+3. Open the **Sign-in method** tab, click **Anonymous**, switch on **Enable**, and click **Save**.
+4. Open the **Settings** tab, then **Authorized domains**, and check that `ashwin6293.github.io` is in the list. If it isn't, click **Add domain** and add it.
 
-This is what lets every family member see the same flights.
+### 2. Firebase: replace the database rules
 
-1. Go to https://console.firebase.google.com, then **Create a project**. Any name works, for example `family-flights`. You can turn Google Analytics off.
-2. In the project, click the **</>** (Web) icon to add a web app. Give it any nickname and skip "Firebase Hosting".
-3. Firebase shows a block like `const firebaseConfig = { apiKey: "...", ... }`. **Copy the whole block** and keep it for step 5.
-4. In the left menu, open **Build → Firestore Database → Create database**. Pick a location (e.g. `asia-south1 (Mumbai)`) and **Start in production mode**.
-5. Open the **Rules** tab, replace everything with the rules below, and click **Publish**:
+1. Open **Build → Firestore Database → Rules**.
+2. Delete everything there, paste the rules below, and click **Publish**.
 
 ```
 rules_version = '2';
 service cloud.firestore {
-  match /databases/{database}/documents {
-    match /families/{familyId} {
-      allow get, create, update: if familyId.size() >= 20;
-      allow list, delete: if false;
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function famPath(fid) { return /databases/$(db)/documents/families/$(fid); }
+    function isMember(fid) { return signedIn() && exists(/databases/$(db)/documents/families/$(fid)/members/$(request.auth.uid)); }
+    function isAdmin(fid) { return signedIn() && request.auth.uid in get(famPath(fid)).data.admins; }
+    function creatingFamily(fid) {
+      return !exists(famPath(fid)) && getAfter(famPath(fid)).data.admins == [request.auth.uid];
     }
+
+    // Family names: anyone signed in can look one up (to join); names are unique.
+    match /familyNames/{slug} {
+      allow get: if signedIn();
+      allow list, update: if false;
+      allow create: if signedIn() && creatingFamily(request.resource.data.familyId);
+      allow delete: if isAdmin(resource.data.familyId);
+    }
+
+    match /families/{fid} {
+      allow get: if isMember(fid);
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.admins == [request.auth.uid]
+        && getAfter(/databases/$(db)/documents/familyNames/$(request.resource.data.slug)).data.familyId == fid;
+      // Members can edit people and flights; only admins can change who is admin.
+      allow update: if isMember(fid) && (isAdmin(fid) || request.resource.data.admins == resource.data.admins);
+      allow delete: if isAdmin(fid);
+
+      // Phones in the family. Joining needs the right code (checked against the secret).
+      match /members/{uid} {
+        allow read: if isMember(fid);
+        allow create: if signedIn() && request.auth.uid == uid && (
+          creatingFamily(fid) ||
+          get(/databases/$(db)/documents/families/$(fid)/joins/$(uid)).data.code == get(/databases/$(db)/documents/secrets/$(fid)).data.code);
+        allow update: if signedIn() && (request.auth.uid == uid || isAdmin(fid));
+        allow delete: if signedIn() && (request.auth.uid == uid || isAdmin(fid));
+      }
+      // The code someone typed when joining. Nobody can read these.
+      match /joins/{uid} {
+        allow read: if false;
+        allow create, update: if signedIn() && request.auth.uid == uid;
+        allow delete: if signedIn() && (request.auth.uid == uid || isAdmin(fid));
+      }
+    }
+
+    // The family code. Only admins can see or change it.
+    match /secrets/{fid} {
+      allow get, update, delete: if isAdmin(fid);
+      allow list: if false;
+      allow create: if signedIn() && creatingFamily(fid);
+    }
+
+    // Shared flight data and app settings: any signed-in phone.
+    match /flightCache/{key} { allow read, write: if signedIn(); }
+    match /meta/{doc} { allow read, write: if signedIn(); }
   }
 }
 ```
 
-These rules let only people who have your family link open your family's data. Nobody can list or browse other families.
+What these rules do:
 
-You stay on the free **Spark** plan. Firebase never asks for a card unless you choose to upgrade.
+- Only members can read a family's flights.
+- To join, a phone must send the right 4-digit code. The code is kept in a separate place that members can't read; only admins can.
+- Only admins can change who is an admin, remove members, see or change the code, or delete the family.
+- Family names are unique: you can't create a second "Sharma Family".
 
-## 3. Put the page on GitHub Pages
+### 3. Firebase: clear the old family
 
-1. On GitHub, click **New repository**, name it e.g. `flights`, make it **Public**, and click **Create**.
-2. Click **uploading an existing file** and drag in everything from this folder: `index.html`, `sw.js`, `icon.png`, and the `data` and `vendor` folders. Click **Commit changes**.
-3. Go to **Settings → Pages**. Under *Build and deployment*, choose **Deploy from a branch**, then **main** and **/ (root)**, and click **Save**.
-4. After a minute, your app is live at `https://<your-username>.github.io/flights/`.
+The old single-family data ("The Kittys") doesn't work with v2. To remove it:
 
-## 4. First visit: create the family
+1. Open **Firestore Database → Data**.
+2. Click the **families** collection, then the **⋮** menu next to it, then **Delete collection**. Confirm.
+3. If there is a **meta** collection, you can leave it. Keys are re-entered in step 7.
 
-1. Open your GitHub Pages address and tap **Set up for my family**.
-2. Type the family name and paste the `firebaseConfig` block from step 2. Tap **Create family space**.
-3. Add the people: type a name, then tap **Add to family** or **Add as guest**.
+### 4. Fill in `config.js`
 
-## 5. Add the keys and share
+This file tells the app which Firebase project to use. You only do this once, and family members never have to.
 
-1. Tap the gear (Settings). Paste the **Aviationstack** key and tap **Save keys**. It's saved for the whole family, so nobody else has to do this.
-2. Under **Share with the family**, tap **Share link** and send it on WhatsApp. Anyone who opens it joins your family space.
+1. In Firebase, click the gear icon → **Project settings**. Scroll to **Your apps**, find your web app, and choose **Config**.
+2. Copy the values into `config.js` so it looks like this, with your own values:
 
-## 6. On each phone
+```js
+window.FF_CONFIG = {
+  firebase: {
+    apiKey: 'AIza…',
+    authDomain: 'family-flights-b5ea0.firebaseapp.com',
+    projectId: 'family-flights-b5ea0',
+    storageBucket: 'family-flights-b5ea0.firebasestorage.app',
+    messagingSenderId: '…',
+    appId: '1:…:web:…',
+  },
+};
+```
 
-1. Open the family link.
-2. **Add to Home Screen**. On Android: menu ⋮ → *Add to Home screen*. On iPhone: Share → *Add to Home Screen*.
-3. Open the app from the home screen, go to Settings → **Turn on alerts**, and pick your name under *Who uses this phone?*
+The `apiKey` isn't a password. It only says which project to use; the rules in step 2 are what protect the data. It's safe to put it in a public repo.
+
+### 5. Upload to GitHub
+
+1. Open your repo `ashwin6293/flights` on GitHub.
+2. Click **Add file → Upload files**. Drag in `index.html`, `config.js`, `sw.js`, `manifest.json`, `icon.png`, `icon-192.png` and `icon-512.png` (and `data/`, `vendor/` if they aren't there yet). Click **Commit changes**.
+   - Or upload `config.js` empty first, then open it on GitHub, click the ✏️ pencil, paste your values, and click **Commit changes**.
+3. Wait 1-2 minutes. On the repo page, the **Actions** tab (or the green tick next to the latest commit) shows when it's live.
+4. On your phone, open https://ashwin6293.github.io/flights/ and pull down to refresh. If you still see the old app, close it fully and open it again.
+
+### 6. Create your family
+
+1. On the welcome screen, tap **Create a family**.
+2. Enter the family name (it must be unique), a 4-digit code, and your name. Tap **Create family**.
+3. You're the admin. Add the other people in the **People** tab: type a name and tap **Add to family**, or **Add as guest** for people outside the family.
+
+### 7. Add the Aviationstack keys (Developer options)
+
+1. Tap the gear (**Settings**), scroll to **Developer options**, and enter the developer password.
+2. Paste your **Main key**. If you have a second Aviationstack account, paste its key as **Backup key 1** (you can add more). Tap **Save keys**.
+3. The keys are shared by every family on this app. They're tried in order. If one is used up for the month, or stops working, the next one is used, and the used-up one is skipped until the 1st of next month. Each key shows how many lookups it has used this month.
+
+To get another free key: sign up at https://aviationstack.com/signup/free with a different email, confirm the email, log in, and copy the **API Access Key**.
+
+### 8. Invite the family
+
+1. **Settings → Your families → Invite** shares a link. Send it on WhatsApp.
+2. Tell them the 4-digit code **separately**, for example by phone call. The link doesn't contain the code.
+3. They open the link (or tap **Join a family** and type the family name), enter the code, then pick who they are.
+4. On each phone, install the app. Android: **Settings → Install Family Flights**, or Chrome menu ⋮ → *Install app*. iPhone: in Safari, Share → *Add to Home Screen*. Then open it from the home screen and go to **Settings → Turn on alerts**.
 
 ---
 
-## How it works, and what to expect
+## Families
 
-- **Adding flights:** enter the flight number, date and who's travelling, or **Scan** or **Upload** a boarding pass. Flights can be added any time ahead.
-- **When times appear:** the free Aviationstack plan only knows flights around the current day, so trips further ahead show "Times appear on the day of travel" until then.
-- **How lookups are spent (100 a month):** each flight uses about **5**: one on the travel day to find it, then 4 hours and 90 minutes before take-off, just before take-off, and once after landing (for the baggage belt). That's roughly **18-20 flights a month**. The app stops at 95 so you never go over. Lookups are shared, so one phone's check updates everyone.
-- **Live position, take-off and landing** come from free community aircraft-tracking networks every 5 minutes while the plane is in the air. They cost nothing and don't use lookups.
-- **"Check now"** on a flight page uses one lookup. Use it sparingly.
-- **Alerts:** delays, gate changes, take-off and landing pop up on phones that have the app open or in the background. With no server, nobody gets alerts while every family member's app is fully closed. Opening the app shows anything that changed.
-- **Times** are shown in IST, with local time added for airports outside India.
-- **"Over Rajasthan, India"** is worked out on the phone from the bundled map data in `data/geo.json`, so it uses no lookups.
+- **More than one family:** one phone can join several families. The top left shows the family name when you're in one family, or **All families ▾** when you're in more. Tap it to view one family or all of them.
+- **All families view:** a flight added in two families (for example, a grandparent travelling) appears once, tagged with both family names. When adding a flight while viewing all families, you choose which family it belongs to.
+- **Admins** (the creator, plus anyone made admin) can:
+  - see and change the family code (Settings → Your families → Show / Change),
+  - make another member an admin (People → Members → **Make admin**),
+  - remove a member (**Remove**). If the removed person knows the code, change the code so they can't rejoin,
+  - delete the family. This removes its people and flights for everyone.
+- **Leaving:** anyone can leave. If you're the only admin, make someone else admin first. If you're the only member, you'll be offered **Delete family** instead.
+- **Codes:** after 5 wrong tries, the app makes you wait a little before trying again.
 
-## If live times don't load
+## Flight updates
 
-Open the flight and look at the message under the times.
+- **Tags on the home screen:** a delay, a new time or a gate change shows as a tag on the flight card, marked **NEW** until you open that flight. Inside the flight, the changed time or gate is highlighted, with the old value crossed out.
+- **Shared flight cache:** if two families track the same flight, it's looked up only once, and both see the same data.
+- **How lookups are spent:** each flight uses about **5**: one on the travel day to find it, then 4 hours, 90 minutes and 15 minutes before take-off, and once after landing (for the baggage belt). That's roughly 18-20 flights a month per key. Each key stops at 95, so it never goes over.
+- **Live position, take-off and landing** come from free aircraft-tracking networks every 5 minutes while the plane is in the air. They don't use lookups.
+- **Refresh (↻)** on a card checks the latest. It uses a lookup only if the flight data is old enough to need one.
+- **Times** are in IST, with local time added in small type for airports outside India.
+- **Alerts** pop up on phones that have the app open or in the background. With no server, they don't arrive while the app is fully closed. Opening the app shows anything that changed.
 
-- **"Could not reach the flight data service"**: check the Aviationstack key in Settings. If you're using an AirLabs key and see **"Your browser blocked the AirLabs request"**, some services don't allow requests straight from a web page. Fix it with a free Cloudflare Worker (no card needed):
-  1. Sign up at https://dash.cloudflare.com, then go to **Workers & Pages → Create → Create Worker** and click **Deploy**.
-  2. Click **Edit code**, replace it with the code below, and click **Deploy**:
-     ```js
-     export default {
-       async fetch(request) {
-         const url = new URL(request.url).searchParams.get('url');
-         if (!url || !url.startsWith('https://airlabs.co/')) return new Response('Not allowed', { status: 400 });
-         const res = await fetch(url);
-         return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
-       },
-     };
-     ```
-  3. Copy the worker's address (like `https://xyz.your-name.workers.dev`). In the app, go to Settings → *Advanced: proxy address*, paste it, and tap **Save keys**.
+## If something doesn't work
+
+- **"Anonymous sign-in is not turned on in Firebase"**: do step 1.
+- **"Missing or insufficient permissions"** when creating or joining: the rules from step 2 aren't published, or an old version is there. Paste them again and click **Publish**.
+- **"This app isn't connected to a database yet"**: `config.js` is empty or wasn't uploaded (step 4).
+- **"That code isn't right"**: check the code with the family's admin. Admins can see it in Settings.
+- **"The name … is already taken"**: pick another name. Names ignore capital letters and extra spaces.
 - **"Couldn't find … yet"**: check the flight number and date. Some codeshare numbers aren't tracked, so use the number of the airline that operates the flight.
-- **"Monthly free lookups used up"**: lookups reset on the 1st of the month. Live positions keep working.
-- **No plane on the map while it should be flying**: the free tracking networks may not see it yet, especially over the sea. It appears once a receiver picks it up.
+- **"Free lookups are used up on all keys this month"**: add another key in Developer options, or wait for the 1st of the month. Live positions keep working.
+- **No plane on the map while it should be flying**: the free tracking networks may not see it yet, especially over the sea.
 
-## Privacy
+## Security, honestly
 
-- The family link holds your Firebase settings and a long random family code. Share it only with family. If it leaks, create a new family space.
-- Firebase's `apiKey` isn't a password. It only identifies your project; the Firestore rules above are what protect the data.
-- The flight data keys are stored in your family space, so family phones can use them.
+This is set up for family and friends, not a public app. Things to know:
+
+- **Developer options password:** it's checked on the phone, so someone who reads the page's source code could find it. It keeps the keys out of the way of normal users; it doesn't stop a determined person.
+- **Aviationstack keys** are stored in the database, so any phone signed in to the app can read them. At worst, someone could use up your free lookups; they can't charge you anything, because there's no card.
+- **4-digit codes** have 10,000 combinations. The app slows down repeated wrong tries, but a determined person writing their own script could still guess one. Only share family names with people you know.
 
 ## Files
 
 - `index.html` is the whole app, with code and styles inside.
+- `config.js` holds your Firebase settings (step 4).
 - `sw.js` lets the app work offline and show alerts.
+- `manifest.json` and `icon-192.png` / `icon-512.png` make it installable as an app (PWA).
 - `data/airports.json` has airport names, locations and time zones. `data/geo.json` has borders and place names for "Over …".
-- `vendor/` holds the map (Leaflet) and barcode reader (ZXing).
+- `vendor/` holds the map (Leaflet) and the barcode reader (ZXing).
 - `src/` and `build.py` are only for editing: change files in `src/`, then run `python3 build.py` to rebuild `index.html`.
 
-Credits: Leaflet (BSD-2), ZXing (Apache-2.0), Natural Earth (public domain), mwgg/Airports (MIT). Maps © OpenStreetMap contributors and © CARTO.
+Credits: Leaflet (BSD-2), ZXing (Apache-2.0), Natural Earth (public domain), mwgg/Airports (MIT). Maps © OpenStreetMap contributors.

@@ -1,7 +1,7 @@
 """Builds index.html: inlines the CSS and the src/*.js modules into one page."""
 import re, pathlib
 root = pathlib.Path(__file__).parent
-modules = ['bcbp', 'geo', 'maps', 'scan', 'store', 'providers']
+modules = ['bcbp', 'geo', 'maps', 'scan', 'db', 'providers']
 parts = []
 for m in modules:
     code = (root / 'src' / f'{m}.js').read_text()

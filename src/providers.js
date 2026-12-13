@@ -1,8 +1,7 @@
 // Flight data lookups, straight from the browser.
-//   AirLabs (free, 1,000 lookups/month, no card): route, scheduled times,
-//     status and live position.
-//   Aviationstack (optional, free 100/month, no card): delays, gates,
-//     terminals and baggage belts.
+//   Aviationstack (free 100/month per key, no card): route, times, delays,
+//     gates, terminals and baggage belts.
+//   adsb.fi / airplanes.live / adsb.lol (free, no key): live position.
 //   Demo: made-up data so the app can be tried without any keys.
 // Every lookup returns the same shape (see `blank`).
 
@@ -38,12 +37,6 @@ const blank = () => ({
   aircraft: null, position: null,
 });
 
-async function getJson(url, proxy) {
-  const target = proxy ? proxy + (proxy.includes('?') ? '&' : '?') + 'url=' + encodeURIComponent(url) : url;
-  const res = await fetch(target);
-  return res.json();
-}
-
 // JSONP: works even when a service doesn't allow browser requests (CORS).
 function jsonp(url) {
   return new Promise((resolve, reject) => {
@@ -58,63 +51,6 @@ function jsonp(url) {
   });
 }
 
-const AIRLINES = {
-  '6E': 'IndiGo', AI: 'Air India', IX: 'Air India Express', UK: 'Vistara', SG: 'SpiceJet', QP: 'Akasa Air', I5: 'AIX Connect', '9I': 'Alliance Air',
-  EK: 'Emirates', EY: 'Etihad', QR: 'Qatar Airways', FZ: 'flydubai', G9: 'Air Arabia', WY: 'Oman Air', GF: 'Gulf Air', SV: 'Saudia', KU: 'Kuwait Airways',
-  SQ: 'Singapore Airlines', TR: 'Scoot', MH: 'Malaysia Airlines', AK: 'AirAsia', TG: 'Thai Airways', CX: 'Cathay Pacific', BA: 'British Airways',
-  VS: 'Virgin Atlantic', LH: 'Lufthansa', LX: 'Swiss', AF: 'Air France', KL: 'KLM', TK: 'Turkish Airlines', UA: 'United', AA: 'American', DL: 'Delta',
-  AC: 'Air Canada', QF: 'Qantas', NZ: 'Air New Zealand', JL: 'Japan Airlines', NH: 'ANA', KE: 'Korean Air', UL: 'SriLankan', BG: 'Biman', VN: 'Vietnam Airlines',
-  ET: 'Ethiopian', MS: 'EgyptAir', J9: 'Jazeera Airways', XY: 'flynas', OV: 'SalamAir',
-};
-
-// ---------- AirLabs ----------
-export async function airlabs(ident, date, key, airports, proxy) {
-  const url = `https://airlabs.co/api/v9/flight?flight_iata=${encodeURIComponent(ident)}&api_key=${encodeURIComponent(key)}`;
-  let data;
-  try {
-    data = await getJson(url, proxy);
-  } catch (e) {
-    throw new Error(proxy ? 'Could not reach AirLabs through the proxy' : 'Your browser blocked the AirLabs request. Add a proxy in Settings (see the guide).');
-  }
-  if (data.error) {
-    const msg = data.error.message || data.error.code || 'AirLabs error';
-    if (/not.?found|no.?data/i.test(msg)) return { found: false, reason: 'not_found' };
-    throw new Error('AirLabs: ' + msg);
-  }
-  const r = data.response;
-  if (!r || !r.dep_iata) return { found: false, reason: 'not_found' };
-  const depTz = (airports[r.dep_iata] || [])[5] || 'UTC';
-  const arrTz = (airports[r.arr_iata] || [])[5] || 'UTC';
-  const localDate = String(r.dep_time || '').slice(0, 10);
-  if (localDate && localDate !== date) return { found: false, reason: 'other_day', otherDate: localDate };
-  const out = blank();
-  out.airline = r.airline_name || AIRLINES[r.airline_iata] || r.airline_iata || null;
-  out.origin = r.dep_iata; out.dest = r.arr_iata;
-  out.sched_out = r.dep_time_utc ? utcStr(r.dep_time_utc) : localToUtc(r.dep_time, depTz);
-  out.est_out = r.dep_estimated_utc ? utcStr(r.dep_estimated_utc) : r.dep_estimated ? localToUtc(r.dep_estimated, depTz) : null;
-  out.act_out = r.dep_actual_utc ? utcStr(r.dep_actual_utc) : r.dep_actual ? localToUtc(r.dep_actual, depTz) : null;
-  out.sched_in = r.arr_time_utc ? utcStr(r.arr_time_utc) : localToUtc(r.arr_time, arrTz);
-  out.est_in = r.arr_estimated_utc ? utcStr(r.arr_estimated_utc) : r.arr_estimated ? localToUtc(r.arr_estimated, arrTz) : null;
-  out.act_in = r.arr_actual_utc ? utcStr(r.arr_actual_utc) : r.arr_actual ? localToUtc(r.arr_actual, arrTz) : null;
-  out.gate_out = r.dep_gate || null; out.terminal_out = r.dep_terminal || null;
-  out.gate_in = r.arr_gate || null; out.terminal_in = r.arr_terminal || null; out.baggage = r.arr_baggage || null;
-  out.aircraft = r.aircraft_icao || r.model || null;
-  const fresh = r.updated && Date.now() / 1000 - r.updated < 20 * 60;
-  if (r.lat != null && r.lng != null) {
-    out.position = {
-      lat: r.lat, lon: r.lng, heading: r.dir != null ? Math.round(r.dir) : null,
-      alt: r.alt != null ? Math.round(r.alt * 3.281) : null, speed: r.speed != null ? Math.round(r.speed) : null,
-      at: r.updated ? new Date(r.updated * 1000).toISOString() : new Date().toISOString(), fresh: !!fresh,
-    };
-  }
-  if (r.status === 'landed') out.status = 'landed';
-  else if (r.status === 'en-route' || (out.position && fresh)) out.status = 'departed';
-  else if (r.status === 'cancelled') out.status = 'cancelled';
-  if (out.status === 'departed' && !out.act_out) out.act_out = out.est_out || out.sched_out;
-  if (out.status === 'landed' && !out.act_in) out.act_in = out.est_in || out.sched_in;
-  return { found: true, data: out };
-}
-
 // ---------- Aviationstack (delays, gates, baggage) ----------
 export async function aviationstack(ident, date, key) {
   const url = `https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(key)}&flight_iata=${encodeURIComponent(ident)}`;
@@ -125,21 +61,30 @@ export async function aviationstack(ident, date, key) {
   } catch {
     data = await jsonp(url);
   }
-  if (data.error) throw new Error('Aviationstack: ' + (data.error.message || data.error.code));
-  const f = (data.data || []).find((x) => x.flight_date === date);
+  if (data.error) { const e = new Error('Aviationstack: ' + (data.error.message || data.error.code)); e.code = data.error.code || ''; throw e; }
+  // One flight can be listed several times: once by the airline that flies it and once per partner that
+  // sells seats on it (6E 5183 is also sold as a Virgin Atlantic flight). Use the airline that flies it.
+  const want = String(ident).toUpperCase();
+  const sameDay = (data.data || []).filter((x) => x.flight_date === date);
+  const f = sameDay.find((x) => !x.flight?.codeshared && String(x.flight?.iata || '').toUpperCase() === want)
+    || sameDay.find((x) => !x.flight?.codeshared) || sameDay[0];
   if (!f) return { found: false, reason: 'not_found' };
+  const op = f.flight?.codeshared || null; // a partner's listing: take the real airline from it
   const dt = f.departure?.timezone || 'UTC', at = f.arrival?.timezone || 'UTC';
   // Aviationstack's times are airport-local even though they end in +00:00.
   const loc = (v, tz) => (v ? localToUtc(String(v).slice(0, 16), tz) : null);
   const out = blank();
-  out.airline = f.airline?.name || null;
+  const title = (t) => String(t || '').replace(/\b\w/g, (c) => c.toUpperCase()) || null;
+  const NAMES = { '6E': 'IndiGo', AI: 'Air India', IX: 'Air India Express', QP: 'Akasa Air', SG: 'SpiceJet', UK: 'Vistara', I5: 'AIX Connect' };
+  out.airline = op ? NAMES[String(op.airline_iata || '').toUpperCase()] || title(op.airline_name) : f.airline?.name || null;
   out.origin = f.departure?.iata || null; out.dest = f.arrival?.iata || null;
   out.sched_out = loc(f.departure?.scheduled, dt); out.est_out = loc(f.departure?.estimated, dt); out.act_out = loc(f.departure?.actual, dt);
   out.sched_in = loc(f.arrival?.scheduled, at); out.est_in = loc(f.arrival?.estimated, at); out.act_in = loc(f.arrival?.actual, at);
   out.gate_out = f.departure?.gate || null; out.terminal_out = f.departure?.terminal || null;
   out.gate_in = f.arrival?.gate || null; out.terminal_in = f.arrival?.terminal || null; out.baggage = f.arrival?.baggage || null;
   out.aircraft = f.aircraft?.iata || null;
-  out.ident_icao = f.flight?.icao || null;
+  out.ident_icao = String((op ? op.flight_icao : f.flight?.icao) || '').toUpperCase() || null;
+  out.hex = f.aircraft?.icao24 ? String(f.aircraft.icao24).toLowerCase() : null; // the plane's transponder code, when given
   if (f.live && f.live.latitude != null) {
     out.position = { lat: f.live.latitude, lon: f.live.longitude, heading: Math.round(f.live.direction || 0), alt: Math.round((f.live.altitude || 0) * 3.281),
       speed: Math.round(f.live.speed_horizontal || 0), at: f.live.updated ? new Date(f.live.updated).toISOString() : new Date().toISOString(), fresh: true };
@@ -166,42 +111,107 @@ export function callsignFor(ident) {
   return AIRLINE_ICAO[m[1]] ? AIRLINE_ICAO[m[1]] + m[2] : null;
 }
 
-// Community ADS-B networks (free, no key). Tries each until one answers.
-const ADSB_SOURCES = [
-  (cs) => `https://opendata.adsb.fi/api/v2/callsign/${cs}`,
-  (cs) => `https://api.airplanes.live/v2/callsign/${cs}`,
-  (cs) => `https://api.adsb.lol/v2/callsign/${cs}`,
+// Community ADS-B networks (free, no key). Each is tried in turn until one answers.
+const ADSB = [
+  { cs: (c) => `https://opendata.adsb.fi/api/v2/callsign/${c}`, hex: (h) => `https://opendata.adsb.fi/api/v2/hex/${h}`, area: (la, lo, nm) => `https://opendata.adsb.fi/api/v2/lat/${la}/lon/${lo}/dist/${nm}` },
+  { cs: (c) => `https://api.airplanes.live/v2/callsign/${c}`, hex: (h) => `https://api.airplanes.live/v2/hex/${h}`, area: (la, lo, nm) => `https://api.airplanes.live/v2/point/${la}/${lo}/${nm}` },
+  { cs: (c) => `https://api.adsb.lol/v2/callsign/${c}`, hex: (h) => `https://api.adsb.lol/v2/hex/${h}`, area: (la, lo, nm) => `https://api.adsb.lol/v2/point/${la}/${lo}/${nm}` },
+  { cs: (c) => `https://api.adsb.one/v2/callsign/${c}`, hex: (h) => `https://api.adsb.one/v2/hex/${h}`, area: (la, lo, nm) => `https://api.adsb.one/v2/point/${la}/${lo}/${nm}` },
 ];
-export async function adsbPosition(callsign) {
-  const cs = encodeURIComponent(String(callsign).toUpperCase());
-  for (const src of ADSB_SOURCES) {
-    let data;
+
+// Returns { reached, ac[] }: reached is false when no network could be read from this phone.
+async function adsbQuery(kind, ...args) {
+  for (const src of ADSB) {
     try {
-      const res = await fetch(src(cs));
+      const res = await fetch(src[kind](...args));
       if (!res.ok) continue;
-      data = await res.json();
-    } catch {
-      continue; // blocked or offline: try the next network
-    }
-    const ac = (data.ac || data.aircraft || []).find((a) => typeof a.lat === 'number');
-    if (!ac) return null; // network answered: plane not visible right now
-    const onGround = ac.alt_baro === 'ground';
-    const seen = Number(ac.seen_pos ?? ac.seen ?? 0);
-    return {
-      lat: ac.lat, lon: ac.lon, onGround,
-      alt: onGround ? 0 : Math.round(Number(ac.alt_baro || ac.alt_geom || 0)),
-      speed: Math.round(Number(ac.gs || 0) * 1.852),
-      heading: ac.track != null ? Math.round(ac.track) : ac.true_heading != null ? Math.round(ac.true_heading) : null,
-      at: new Date(Date.now() - seen * 1000).toISOString(), fresh: seen < 600,
-    };
+      const data = await res.json();
+      return { reached: true, ac: (data.ac || data.aircraft || []).filter((a) => typeof a.lat === 'number') };
+    } catch { /* blocked or offline: try the next network */ }
   }
-  return null;
+  return { reached: false, ac: [] };
+}
+
+function toPos(ac) {
+  const onGround = ac.alt_baro === 'ground';
+  const seen = Number(ac.seen_pos ?? ac.seen ?? 0);
+  return {
+    lat: ac.lat, lon: ac.lon, onGround,
+    alt: onGround ? 0 : Math.round(Number(ac.alt_baro || ac.alt_geom || 0)),
+    speed: Math.round(Number(ac.gs || 0) * 1.852),
+    heading: ac.track != null ? Math.round(ac.track) : ac.true_heading != null ? Math.round(ac.true_heading) : null,
+    at: new Date(Date.now() - seen * 1000).toISOString(), fresh: seen < 600,
+  };
+}
+
+// ---- geometry (km, degrees) ----
+const R = 6371, rad = (d) => (d * Math.PI) / 180, deg = (r) => (r * 180) / Math.PI;
+const distKm = (a, b) => {
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+};
+const bearing = (a, b) => {
+  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
+  return (deg(Math.atan2(y, x)) + 360) % 360;
+};
+const angleDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+export function along(a, b, f) { // point a fraction f of the way from a to b (great circle)
+  const d = distKm(a, b) / R;
+  if (d === 0) return { ...a };
+  const A = Math.sin((1 - f) * d) / Math.sin(d), B = Math.sin(f * d) / Math.sin(d);
+  const x = A * Math.cos(rad(a.lat)) * Math.cos(rad(a.lon)) + B * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon));
+  const y = A * Math.cos(rad(a.lat)) * Math.sin(rad(a.lon)) + B * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon));
+  const z = A * Math.sin(rad(a.lat)) + B * Math.sin(rad(b.lat));
+  return { lat: deg(Math.atan2(z, Math.hypot(x, y))), lon: deg(Math.atan2(y, x)) };
+}
+
+// Find the plane for a flight:
+//  1. by its transponder code (hex) if we matched it earlier,
+//  2. by callsign (e.g. IGO7293),
+//  3. otherwise by route: many Indian airlines fly with callsigns that don't match the flight number
+//     (IGO6YD for 6E 2367), so look for one of the airline's planes on the route, heading for the destination.
+// Returns { pos, hex, cs, how, reached }.
+export async function findPlane({ hex, callsign, airline, from, to, expect, exclude = [] }) {
+  let reached = false;
+  const hit = (ac, how) => ({ pos: toPos(ac), hex: ac.hex, cs: String(ac.flight || '').trim(), how, reached: true });
+  if (hex) {
+    const r = await adsbQuery('hex', encodeURIComponent(hex)); reached ||= r.reached;
+    if (r.ac[0]) return hit(r.ac[0], 'hex');
+  }
+  if (callsign) {
+    const r = await adsbQuery('cs', encodeURIComponent(String(callsign).toUpperCase())); reached ||= r.reached;
+    if (r.ac[0]) return hit(r.ac[0], 'callsign');
+  }
+  if (airline && from && to && expect) {
+    const total = distKm(from, to);
+    const r = await adsbQuery('area', expect.lat.toFixed(3), expect.lon.toFixed(3), 250); reached ||= r.reached;
+    const skip = new Set(exclude.map((x) => String(x).toUpperCase()));
+    let best = null;
+    for (const ac of r.ac) {
+      const cs = String(ac.flight || '').trim().toUpperCase();
+      if (!cs.startsWith(airline) || skip.has(cs) || skip.has(String(ac.hex).toUpperCase())) continue;
+      if (/^\d+$/.test(cs.slice(airline.length))) continue; // IGO309 is flight 6E 309; only coded callsigns (IGO6YD) can be another flight
+      if (ac.alt_baro === 'ground' || Number(ac.alt_baro) < 1500) continue;
+      const here = { lat: ac.lat, lon: ac.lon };
+      const fromHere = distKm(from, here), toHere = distKm(here, to);
+      const offRoute = fromHere + toHere - total; // extra km compared with flying straight
+      if (offRoute > 60) continue;
+      const trk = ac.track ?? ac.true_heading;
+      if (trk == null || angleDiff(trk, bearing(here, to)) > 40) continue;
+      const score = offRoute + distKm(here, expect) * 0.15 + angleDiff(trk, bearing(here, to));
+      if (!best || score < best.score) best = { ac, score };
+    }
+    if (best) return hit(best.ac, 'route');
+  }
+  return { pos: null, reached };
 }
 
 // ---------- Demo data ----------
 const DEMO_ROUTES = {
   '6E2134': ['DEL', 'BOM', 130, 'IndiGo'], EK507: ['BOM', 'DXB', 190, 'Emirates'], AI865: ['BOM', 'DEL', 130, 'Air India'],
   SQ422: ['SIN', 'BOM', 335, 'Singapore Airlines'], EK500: ['DXB', 'BOM', 185, 'Emirates'], QP1402: ['BOM', 'BLR', 110, 'Akasa Air'],
+  UK955: ['DEL', 'BOM', 135, 'Vistara'], '6E5321': ['BLR', 'DEL', 165, 'IndiGo'],
 };
 const DEMO_AIRPORTS = ['DEL', 'BOM', 'BLR', 'MAA', 'HYD', 'CCU', 'COK', 'GOI'];
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);

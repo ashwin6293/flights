@@ -1,11 +1,9 @@
 // Map drawing with Leaflet + free CARTO/OpenStreetMap tiles.
 /* global L */
 
-const TILES = {
-  warm: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-  dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-};
-const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
+// OpenStreetMap's own tiles: free, no key. The dark theme darkens them with CSS.
+const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 const rad = (d) => (d * Math.PI) / 180, deg = (r) => (r * 180) / Math.PI;
 
@@ -39,14 +37,14 @@ export function bearing(a, b) {
 
 const PLANE_PATH = 'M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z';
 
-function planeIcon(heading, size = 30) {
+function planeIcon(heading, size = 30, est = false) {
   // The plane drawing points north-east (45°); turn it to the real heading.
   const rot = Math.round((heading || 0) - 45);
   return L.divIcon({
     className: '',
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
-    html: `<div class="plane-icon" style="width:${size}px;height:${size}px"><svg width="${size * 0.6}" height="${size * 0.6}" viewBox="0 0 24 24" style="transform:rotate(${rot}deg)" aria-hidden="true"><path d="${PLANE_PATH}" fill="currentColor"/></svg></div>`,
+    html: `<div class="plane-icon${est ? ' est' : ''}" style="width:${size}px;height:${size}px"><svg width="${size * 0.6}" height="${size * 0.6}" viewBox="0 0 24 24" style="transform:rotate(${rot}deg)" aria-hidden="true"><path d="${PLANE_PATH}" fill="currentColor"/></svg></div>`,
   });
 }
 
@@ -70,24 +68,36 @@ export function drawFlight(el, vm, { interactive = false, theme = 'warm' } = {})
     zoomSnap: 0.25, fadeAnimation: false, zoomAnimation: interactive, markerZoomAnimation: interactive,
   });
   map.attributionControl.setPrefix(false);
-  L.tileLayer(TILES[theme] || TILES.warm, { attribution: ATTRIB, subdomains: 'abcd', maxZoom: 12, detectRetina: true }).addTo(map);
+  L.tileLayer(TILE_URL, { attribution: ATTRIB, maxZoom: 12, className: 'ff-tiles' }).addTo(map);
 
   const full = greatCircle(vm.oPt, vm.dPt);
   const pos = vm.pos ? [vm.pos.lat, vm.pos.lon] : null;
   // Fix longitude wrap of the plane relative to the line.
   if (pos) { while (pos[1] - full[0][1] > 180) pos[1] -= 360; while (pos[1] - full[0][1] < -180) pos[1] += 360; }
 
+  const est = vm.pos && vm.pos.estimated;
   if (pos) {
-    // Path still to fly: dashed. Path flown: the recorded track, else a line from origin.
+    // Path still to fly: dashed.
     L.polyline(greatCircle(pos, full[full.length - 1], 40), { color: style.accent, weight: 2, opacity: 0.55, dashArray: '5 7' }).addTo(map);
-    const flown = vm.track && vm.track.length > 1 ? [full[0], ...vm.track, pos] : greatCircle(full[0], pos, 40);
-    L.polyline(flown, { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
+    if (est) {
+      // Seen part: solid. Estimated part (since it was last seen, or since take-off): dotted.
+      const seen = vm.pos.seenPt;
+      if (seen) L.polyline(vm.track && vm.track.length > 1 ? [full[0], ...vm.track, seen] : greatCircle(full[0], seen, 40), { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
+      L.polyline(greatCircle(seen || full[0], pos, 30), { color: style.accent, weight: 3.5, opacity: 0.8, dashArray: '1 7', lineCap: 'round' }).addTo(map);
+    } else {
+      // Path flown: the recorded track, else a line from origin.
+      const flown = vm.track && vm.track.length > 1 ? [full[0], ...vm.track, pos] : greatCircle(full[0], pos, 40);
+      L.polyline(flown, { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
+    }
   } else {
     L.polyline(full, { color: style.accent, weight: 2.5, opacity: 0.7, dashArray: '5 7' }).addTo(map);
   }
   airportDot(map, full[0], vm.o, false, style);
   airportDot(map, full[full.length - 1], vm.d, true, style);
-  if (pos) L.marker(pos, { icon: planeIcon(vm.heading, interactive ? 36 : 30), interactive: false, zIndexOffset: 500 }).addTo(map);
+  if (pos) {
+    L.marker(pos, { icon: planeIcon(vm.heading, interactive ? 30 : 24, est), interactive: false, zIndexOffset: 500 }).addTo(map);
+    if (est) L.marker(pos, { icon: L.divIcon({ className: 'est-label', html: 'Estimated', iconSize: [64, 14], iconAnchor: interactive ? [-18, 7] : [-14, 7] }), interactive: false, zIndexOffset: 600 }).addTo(map);
+  } else if (vm.notOff) L.marker(full[0], { icon: planeIcon(bearing(full[0], full[1]), interactive ? 26 : 22, true), interactive: false, zIndexOffset: 500 }).addTo(map);
   else if (vm.statusKey === 'landed') L.marker(full[full.length - 1], { icon: planeIcon(bearing(full[full.length - 2], full[full.length - 1]), 26), interactive: false }).addTo(map);
 
   const bounds = L.latLngBounds(full);

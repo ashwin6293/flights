@@ -1,26 +1,36 @@
-// Family Flights (static version) - screens, shared data and refreshing.
+// Family Flights - screens, families, shared flight data and refreshing.
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
 const $toast = document.getElementById('toast');
 const $file = document.getElementById('file-input');
 const IST = 'Asia/Kolkata';
-const AIRLABS_MONTHLY_CAP = 900;   // free plan is 1,000; keep a margin
-const AVS_MONTHLY_CAP = 95;        // free plan is 100
+const AVS_CAP = 95;               // per key; the free plan is 100 a month
 const ALERT_KINDS = ['time', 'gate', 'takeoff', 'landed', 'cancelled', 'diverted', 'baggage'];
+// SHA-256 of the developer password (the password itself is not stored in the app).
+const DEV_HASH = '72d1b5da6eeaf1789df86487da50ad5e9dadb5ffaecb56b6de592aa286c9c1b8';
 
 const ls = {
   get: (k, d = null) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* private mode */ } },
+  json: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
 };
 
 const S = {
-  store: null, doc: undefined, mode: null, airports: {},
-  filter: sessionStorage.getItem('ff_filter') || 'all',
-  me: ls.get('ff_me'),
+  db: null, uid: null, mode: ls.get('ff_mode'), airports: {},
+  fams: {},          // fid -> { doc, members, unsubs }
+  cache: {},         // flight key -> shared flight data
+  cacheUnsubs: {},
+  config: {}, usage: {},
+  current: ls.get('ff_current') || 'all',
+  filter: 'all',
   theme: document.documentElement.dataset.theme || 'warm',
-  maps: [], stopCam: null, scan: null, addPicked: null, showPersonForm: false, editTravellers: false,
-  refreshing: false, lastRender: '',
+  maps: [], stopCam: null, scan: null, addPicked: null, addFam: null, peopleFam: null,
+  showPersonForm: false, editTravellers: false, menuOpen: false, refreshing: false, ready: false,
+  seen: ls.json('ff_seen', {}),           // flight key -> time this phone last opened it (for "new" tags)
+  notified: ls.json('ff_notified', null),  // flight key -> newest alert already shown
+  devUnlocked: sessionStorage.getItem('ff_dev') === '1',
+  codes: {},          // fid -> code (admins, after tapping Show)
 };
 
 // ---------------- helpers ----------------
@@ -33,18 +43,22 @@ const addDays = (key, n) => { const d = new Date(key + 'T12:00:00Z'); d.setUTCDa
 const pretty = (ident) => String(ident).replace(/^([A-Z0-9]{2}|[A-Z]{3})(?=\d)/, '$1 ');
 const dur = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
 const minsAgo = (iso) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+const ago = (iso) => { if (!iso) return ''; const m = minsAgo(iso); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''} ago`; };
 const monthKey = () => new Date().toISOString().slice(0, 7);
 const nowIso = () => new Date().toISOString();
+const cacheKeyOf = (ident, date) => `${ident}_${date}`;
 const PALETTE = ['#7C3AED', '#0369A1', '#BE185D', '#047857', '#B45309', '#4338CA', '#0F766E', '#A21CAF', '#9F1239', '#1D4ED8'];
 const GUEST_COLORS = ['#8A6F5A', '#64748B', '#78716C', '#6B7280'];
+const sha256 = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const saveSeen = () => ls.set('ff_seen', JSON.stringify(S.seen));
 
 const ICON = {
   plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
-  plusBig: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  plusBig: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
   close: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  plane: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>',
-  people: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2.2.6 3.5 2.8 3.5 6"/></svg>',
+  plane: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>',
+  people: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2.2.6 3.5 2.8 3.5 6"/></svg>',
   clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   pin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
   scan: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>',
@@ -53,42 +67,73 @@ const ICON = {
   sun: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
   gear: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  refresh: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
   x: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
 function toast(msg, ms = 3500) {
+  if (!msg) return;
   $toast.textContent = msg;
   $toast.hidden = false;
   clearTimeout(toast.t);
   toast.t = setTimeout(() => ($toast.hidden = true), ms);
 }
 
-// ---------------- data from the shared document ----------------
-function peopleList() {
-  return Object.entries((S.doc && S.doc.people) || {})
-    .map(([id, p]) => ({ id, name: p.name, is_guest: p.guest ? 1 : 0, color: p.color, created: p.createdAt || '' }))
+// ---------------- families, people, flights ----------------
+const myFamilyIds = () => ls.json('ff_fams', []);
+const setMyFamilyIds = (ids) => ls.set('ff_fams', JSON.stringify([...new Set(ids)]));
+
+function famList() {
+  return Object.entries(S.fams).filter(([, f]) => f.doc)
+    .map(([fid, f]) => ({ fid, name: f.doc.name, slug: f.doc.slug, doc: f.doc, members: f.members || {}, isAdmin: (f.doc.admins || []).includes(S.uid) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+const fam = (fid) => famList().find((f) => f.fid === fid);
+const viewFams = () => { const all = famList(); return S.current !== 'all' && all.some((f) => f.fid === S.current) ? all.filter((f) => f.fid === S.current) : all; };
+const multi = () => famList().length > 1;
+const isAllView = () => multi() && !(S.current !== 'all' && fam(S.current));
+
+function peopleOf(fid) {
+  const f = fam(fid);
+  return Object.entries((f && f.doc.people) || {})
+    .map(([id, p]) => ({ id, fid, name: p.name, is_guest: p.guest ? 1 : 0, color: p.color, created: p.createdAt || '' }))
     .sort((a, b) => a.is_guest - b.is_guest || a.created.localeCompare(b.created));
 }
-const person = (id) => peopleList().find((p) => p.id === String(id));
+const personOf = (fid, pid) => peopleOf(fid).find((p) => p.id === String(pid));
+const myPersonId = (fid) => { const f = fam(fid); return f && f.members[S.uid] ? f.members[S.uid].personId : null; };
 const avatar = (p, cls = '') => `<span class="avatar ${cls}" style="background:${esc(p.color)}">${esc(p.name.charAt(0).toUpperCase())}</span>`;
 const firstName = (p) => p.name.split(' ')[0];
 
-function flightRow(id, f) {
-  const d = f.data || {};
+// One flight = the family's entry (who, seats) + the shared data for that flight.
+function flightRow(fid, flid, f) {
+  const key = cacheKeyOf(f.ident, f.date);
+  const c = S.cache[key] || {};
+  const d = c.data || {};
   const p = d.position || null;
+  const events = [...(f.events || []), ...(c.events || [])].sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  // Data saved from a partner airline's listing (before this was fixed) shows the wrong airline: hide it.
+  const own = callsignFor(f.ident);
+  const wrongAirline = own && d.ident_icao && own.slice(0, 3) !== String(d.ident_icao).slice(0, 3);
   return {
-    id, ident: f.ident, flight_date: f.date, airline: d.airline || null,
+    id: flid, fid, key, ident: f.ident, flight_date: f.date, airline: wrongAirline ? null : d.airline || null,
     origin: d.origin || f.from || null, dest: d.dest || f.to || null,
     sched_out: d.sched_out || null, est_out: d.est_out || null, act_out: d.act_out || null,
     sched_in: d.sched_in || null, est_in: d.est_in || null, act_in: d.act_in || null,
-    status: f.data ? d.status : 'pending',
+    status: c.data ? d.status : 'pending',
     gate_out: d.gate_out, terminal_out: d.terminal_out, gate_in: d.gate_in, terminal_in: d.terminal_in, baggage: d.baggage, aircraft: d.aircraft,
     pos_lat: p ? p.lat : null, pos_lon: p ? p.lon : null, pos_alt: p ? p.alt : null, pos_speed: p ? p.speed : null, pos_heading: p ? p.heading : null, pos_at: p ? p.at : null,
     people: (f.people || []).map((pid) => ({ id: pid, seat: (f.seats || {})[pid] || null })),
-    notice: f.notice || null, lookup_note: f.note || null, track: f.track || [], events: f.events || [],
+    checked_at: c.fetchedAt || null, notice: c.notice || null, lookup_note: c.note || null,
+    pos_note: c.posNote || null, pos_checked: c.posCheckedAt || null, pos_how: (c.adsb && c.adsb.how) || null, pos_cs: (c.adsb && c.adsb.cs) || null,
+    track: (c.track || []).map((q) => (Array.isArray(q) ? q : [q.lat, q.lon])), events, changes: c.changes || {},
   };
 }
-const flightRows = () => Object.entries((S.doc && S.doc.flights) || {}).map(([id, f]) => flightRow(id, f));
+
+function flightRowsIn(fams) {
+  const out = [];
+  for (const f of fams) for (const [flid, fl] of Object.entries(f.doc.flights || {})) out.push(flightRow(f.fid, flid, fl));
+  return out;
+}
 
 // ---------------- view model for one flight ----------------
 function vm(f) {
@@ -97,38 +142,63 @@ function vm(f) {
   const oTz = (O && O[5]) || IST, dTz = (D && D[5]) || IST;
   const oCity = (O && O[1]) || f.origin || '';
   const dCity = (D && D[1]) || f.dest || '';
-  const dep = f.act_out || f.est_out || f.sched_out;
-  const arr = f.act_in || f.est_in || f.sched_in;
-  const inAir = f.status === 'departed';
+  const now = Date.now();
+  const dep = bestDep(f);
+  const arr = bestArr(f);
+  // A plane seen in the air in the last 30 min is still flying, whatever the timetable says (holding, long delay).
+  const posFresh = f.pos_at && now - Date.parse(f.pos_at) < 30 * 60000 && f.pos_alt > 0;
+  // If nobody had the app open at landing, it was never marked landed: assume it landed 30 min after the expected arrival.
+  const assumedLanded = f.status === 'departed' && !f.act_in && arr && now > Date.parse(arr) + 30 * 60000 && !posFresh;
+  const inAir = f.status === 'departed' && !assumedLanded;
   const delay = !f.act_out && f.est_out && f.sched_out ? Math.round((Date.parse(f.est_out) - Date.parse(f.sched_out)) / 60000) : 0;
   const oPt = O ? [O[3], O[4]] : null, dPt = D ? [D[3], D[4]] : null;
-  const pos = inAir && f.pos_lat != null ? { lat: f.pos_lat, lon: f.pos_lon, alt: f.pos_alt, speed: f.pos_speed, at: f.pos_at } : null;
+  // Position. A tracker sighting from the last 15 min is shown as is. Otherwise, while the plane is known to be
+  // flying (the flight data says so, or a tracker saw it take off), estimate where it should be: from where it was
+  // last seen (or the departure airport) towards the destination, by time. Like Flightradar24 / FlightAware.
+  const seen = f.pos_lat != null && f.pos_at ? { lat: f.pos_lat, lon: f.pos_lon, alt: f.pos_alt, speed: f.pos_speed, at: f.pos_at } : null;
+  const seenMins = seen ? (now - Date.parse(seen.at)) / 60000 : Infinity;
+  let pos = null;
+  if (inAir && seen && seenMins <= 15) pos = seen;
+  else if (inAir && oPt && dPt && arr) {
+    const seenAir = seen && seen.alt > 0 ? seen : null;
+    const from = seenAir ? { lat: seenAir.lat, lon: seenAir.lon } : { lat: oPt[0], lon: oPt[1] };
+    const t0 = seenAir ? Date.parse(seenAir.at) : Date.parse(f.act_out || dep);
+    const t1 = Date.parse(arr);
+    if (!isNaN(t0) && t1 > t0) {
+      const fr = Math.min(0.97, Math.max(0.01, (now - t0) / (t1 - t0)));
+      const p = along(from, { lat: dPt[0], lon: dPt[1] }, fr);
+      pos = { lat: p.lat, lon: p.lon, estimated: true, seenAt: seenAir ? seenAir.at : null, seenPt: seenAir ? [seenAir.lat, seenAir.lon] : null };
+    }
+  }
+  // Departure time has passed but nothing shows the plane took off: it may be delayed on the ground.
+  const notOff = !inAir && !['landed', 'cancelled', 'diverted'].includes(f.status) && !assumedLanded && dep && now > Date.parse(dep) + 15 * 60000;
 
   let statusKey = 'ok', label = 'On schedule', cls = 'st-ok';
   if (f.status === 'cancelled') [statusKey, label, cls] = ['cancelled', 'Cancelled', 'st-bad'];
   else if (f.status === 'diverted') [statusKey, label, cls] = ['diverted', 'Diverted', 'st-bad'];
-  else if (f.status === 'landed') [statusKey, label, cls] = ['landed', 'Landed', 'st-ok'];
+  else if (f.status === 'landed' || assumedLanded) [statusKey, label, cls] = ['landed', 'Landed', 'st-ok'];
   else if (inAir) [statusKey, label, cls] = ['air', 'In the air', 'st-air'];
   else if (f.status === 'pending' || !dep) [statusKey, label, cls] = ['pending', 'Waiting for times', 'st-idle'];
-  else if (delay >= 15) [statusKey, label, cls] = ['delayed', `Delayed ${delay} min`, 'st-warn'];
-  else if (f.notice && /moved|changed/i.test(f.notice)) [statusKey, label, cls] = ['changed', 'Time changed', 'st-warn'];
+  else if (delay >= 15) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
+  if (notOff && statusKey === 'ok') [label, cls] = ['Awaiting take-off', 'st-idle'];
 
   let progress = 0;
   if (inAir) {
     if (pos && oPt && dPt) {
       const a = distanceKm(oPt, [pos.lat, pos.lon]), b = distanceKm([pos.lat, pos.lon], dPt);
       progress = a / (a + b || 1);
-    } else if (f.act_out && arr) progress = (Date.now() - Date.parse(f.act_out)) / (Date.parse(arr) - Date.parse(f.act_out));
+    } else if ((f.act_out || dep) && arr) progress = (now - Date.parse(f.act_out || dep)) / (Date.parse(arr) - Date.parse(f.act_out || dep));
     progress = Math.min(0.99, Math.max(0.01, progress));
-  } else if (f.status === 'landed') progress = 1;
+  } else if (statusKey === 'landed') progress = 1;
   const landsIn = arr ? Math.round((Date.parse(arr) - Date.now()) / 60000) : null;
   const departsIn = dep ? Math.round((Date.parse(dep) - Date.now()) / 60000) : null;
 
   let mid = '';
   if (inAir) mid = `${Math.round(progress * 100)}% · ${landsIn > 0 ? 'lands in ' + dur(landsIn) : 'landing'}`;
-  else if (f.status === 'landed') mid = 'Landed';
+  else if (statusKey === 'landed') mid = assumedLanded ? 'Landed (est.)' : 'Landed';
   else if (statusKey === 'cancelled') mid = '';
   else if (departsIn != null && departsIn > 0 && departsIn < 24 * 60) mid = `Departs in ${dur(departsIn)}`;
+  else if (notOff) mid = 'Not seen taking off yet';
   else if (departsIn != null && departsIn <= 0) mid = 'Departing';
 
   const local = [];
@@ -137,69 +207,120 @@ function vm(f) {
 
   const depKey = dep ? dayKey(dep) : f.flight_date;
   const today = todayKey();
-  let group = 'past';
-  if (inAir || depKey === today || (f.status === 'landed' && f.act_in && Date.now() - Date.parse(f.act_in) < 6 * 3600e3)) group = 'today';
-  else if (depKey > today || (f.status === 'pending' && f.flight_date >= today)) group = depKey === today ? 'today' : 'upcoming';
+  // A flight moves to "Earlier flights" 2 hours after it lands (or should have landed, allowing for delays).
+  // Without any times, it moves once its date has passed.
+  const finished = arr ? now > Date.parse(arr) + 2 * 3600e3 && !(inAir && posFresh) : f.flight_date < today;
+  const group = finished ? 'past' : depKey > today ? 'upcoming' : 'today';
 
   const daysAway = Math.round((Date.parse(f.flight_date) - Date.parse(today)) / 864e5);
-  const waitNote = f.lookup_note || (daysAway >= 1 ? 'Times appear on the day of travel' : 'Looking up times…');
+  const waitNote = f.lookup_note || (daysAway >= 1 ? 'Times appear on the day of travel' : daysAway < 0 ? 'No times were saved for this flight' : 'Looking up times…');
+
+  // Change tags (delay, gate change, time change). "New" until opened on this phone.
+  const seenAt = S.seen[f.key] || '';
+  const tags = [];
+  const ch = f.changes || {};
+  if (!f.act_out && !['cancelled', 'landed'].includes(statusKey)) {
+    if (delay >= 15) tags.push({ kind: 'delay', text: `+${dur(delay)} · now ${fmt(f.est_out)}`, at: (ch.est_out && ch.est_out.at) || f.checked_at || '' });
+    else if (ch.est_out && ch.est_out.from && Math.abs(Date.parse(ch.est_out.to) - Date.parse(ch.est_out.from)) >= 10 * 60000) tags.push({ kind: 'time', text: `Time changed · now ${fmt(ch.est_out.to)}`, at: ch.est_out.at });
+    if (ch.gate_out && ch.gate_out.from && ch.gate_out.to === f.gate_out) tags.push({ kind: 'gate', text: `Gate ${ch.gate_out.from} → ${ch.gate_out.to}`, at: ch.gate_out.at });
+  }
+  for (const t of tags) t.isNew = !!t.at && t.at > seenAt;
 
   return {
-    f, id: f.id, code: pretty(f.ident), airline: f.airline || '', o: f.origin || '???', d: f.dest || '???', oCity, dCity, oTz, dTz,
+    f, id: f.id, fid: f.fid, key: f.key, code: pretty(f.ident), airline: f.airline || '', o: f.origin || '???', d: f.dest || '???', oCity, dCity, oTz, dTz,
     dep, arr, depText: fmt(dep), arrText: fmt(arr), plus: dep && arr && dayKey(arr) > dayKey(dep) ? '+1' : '',
-    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos,
-    heading: f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
-    track: f.track || [], travellers: f.people.map((x) => ({ ...person(x.id), seat: x.seat })).filter((p) => p.id),
-    notice: f.notice, note: waitNote,
+    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos, tags, notOff,
+    heading: pos && pos.estimated && dPt ? bearing([pos.lat, pos.lon], dPt) : f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
+    track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id),
+    notice: f.notice, note: waitNote, checkedAt: f.checked_at, bestMatch: f.pos_how === 'route' && !!pos && !pos.estimated, famNames: [fam(f.fid) ? fam(f.fid).name : ''],
   };
 }
 
+// In "All families", the same flight in two families is shown once.
+function mergeDuplicates(vms) {
+  const byKey = new Map();
+  for (const v of vms) {
+    const prev = byKey.get(v.key);
+    if (!prev) { byKey.set(v.key, v); continue; }
+    prev.travellers = prev.travellers.concat(v.travellers);
+    prev.famNames = [...new Set(prev.famNames.concat(v.famNames))];
+  }
+  return [...byKey.values()];
+}
+
+// The person filter is by name ("n:priya"), so the same person in two families counts once.
+const personKey = (p) => 'n:' + String(p.name || '').trim().toLowerCase();
 function matchesFilter(v) {
   if (S.filter === 'all') return true;
   if (S.filter === 'guests') return v.travellers.some((p) => p.is_guest);
-  return v.travellers.some((p) => p.id === String(S.filter));
+  return v.travellers.some((p) => !p.is_guest && personKey(p) === S.filter);
 }
 
-// ---------------- refreshing flight data ----------------
-// Two kinds of lookups:
-//   Schedule/status (Aviationstack, 100 free a month, or AirLabs if you have it):
-//     used sparingly at fixed moments around each flight.
-//   Live position (adsb.fi / airplanes.live / adsb.lol): free, no key, every 5 min in the air.
-const usage = () => ((S.doc && S.doc.usage) || {})[monthKey()] || {};
-const keys = () => (S.doc && S.doc.keys) || {};
+// ---------------- shared flight data: lookups ----------------
 const bestDep = (d) => d && (d.act_out || d.est_out || d.sched_out);
-const bestArr = (d) => d && (d.act_in || d.est_in || d.sched_in);
-
-function airlabsInterval(d) {
-  if (!d) return 120;
-  if (d.status === 'departed') return 20;
+// Best guess at arrival. If the departure is late and the airline hasn't updated the arrival,
+// assume the flight still takes its scheduled time: late departure + scheduled duration.
+const bestArr = (d) => {
+  if (!d) return null;
+  if (d.act_in) return d.act_in;
+  const given = d.est_in || d.sched_in || null;
   const dep = bestDep(d);
-  if (!dep) return 120;
-  const h = (Date.parse(dep) - Date.now()) / 3600e3;
-  return h > 24 ? 360 : h > 4 ? 120 : 20;
+  const dur = d.sched_out && d.sched_in ? Date.parse(d.sched_in) - Date.parse(d.sched_out) : NaN;
+  const fromDep = dep && dur > 0 ? new Date(Date.parse(dep) + dur).toISOString() : null;
+  if (!given) return fromDep;
+  return fromDep && Date.parse(fromDep) > Date.parse(given) ? fromDep : given;
+};
+const dataKeys = () => ((S.config && S.config.keys) || []).filter((k) => k && k.key);
+
+// Every flight key (ident + date) any of my families tracks, with its ident/date.
+function trackedFlights() {
+  const out = {};
+  for (const f of famList()) for (const fl of Object.values(f.doc.flights || {})) out[cacheKeyOf(fl.ident, fl.date)] = { ident: fl.ident, date: fl.date };
+  return out;
 }
 
-// Is a schedule/status lookup due for this flight now?
-function statusDue(f, d, now) {
-  const last = f.fetchedAt ? Date.parse(f.fetchedAt) : 0;
-  const today = todayKey();
+function statusDue(key, now) {
+  const c = S.cache[key];
+  if (!c) return false;
+  const d = c.data;
+  const last = c.fetchedAt ? Date.parse(c.fetchedAt) : 0;
   if (S.mode === 'demo') return now - last > 10 * 60000;
   if (d && (d.status === 'cancelled' || (d.status === 'landed' && (d.baggage || now - Date.parse(bestArr(d)) > 3 * 3600e3)))) return false;
+  const today = todayKey();
   if (!d) {
-    // Not found yet: try on the travel day (or the evening before), every few hours.
-    const eveningBefore = f.date === addDays(today, 1) && Number(fmt(nowIso()).slice(0, 2)) >= 18;
-    if (f.date !== today && f.date !== addDays(today, -1) && !eveningBefore) return false;
-    return now - last > (keys().airlabs ? 120 : 240) * 60000;
+    const eveningBefore = c.date === addDays(today, 1) && Number(fmt(nowIso()).slice(0, 2)) >= 18;
+    if (c.date !== today && c.date !== addDays(today, -1) && !eveningBefore) return false;
+    return now - last > 240 * 60000;
   }
-  if (keys().airlabs) return now - last > airlabsInterval(d) * 60000;
-  // Aviationstack only: four lookups per flight - 4 h and 90 min before take-off,
-  // just before take-off, and after landing (for the baggage belt).
+  // Four lookups per flight: 4 h and 90 min before take-off, just before, and after landing (baggage belt).
   const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
   const slots = [dep - 4 * 3600e3, dep - 90 * 60000, dep - 15 * 60000, arr + 20 * 60000].filter((t) => !isNaN(t));
   return slots.some((t) => last < t && t <= now);
 }
 
-function describeChanges(f, was, now) {
+// Try each Aviationstack key in turn; a key that is used up or rejected is skipped for the rest of the month.
+async function avsLookup(ident, date) {
+  const keys = dataKeys();
+  const m = monthKey();
+  const exhausted = ((S.config.exhausted || {})[m]) || {};
+  const used = (S.usage || {})[m] || {};
+  for (let i = 0; i < keys.length; i++) {
+    if (exhausted[i] || (used['k' + i] || 0) >= AVS_CAP) continue;
+    await S.db.update('meta/usage', { [`${m}.k${i}`]: INC(1) });
+    try {
+      return await aviationstack(ident, date, keys[i].key);
+    } catch (e) {
+      if (/usage_limit|invalid_access_key|missing_access_key|inactive_user|function_access_restricted/.test(e.code || '')) {
+        await S.db.update('meta/config', { [`exhausted.${m}.${i}`]: true });
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new AppError('no-keys', keys.length ? 'Free lookups are used up on all keys this month. Live position still works.' : 'No flight data key yet. Add one in Settings → Developer options.');
+}
+
+function describeChanges(was, now) {
   const ev = [];
   const label = (code) => ((S.airports[code] || [])[1] || code || '');
   if (!was) { if (now.sched_out) ev.push({ kind: 'info', text: `Flight found: departs ${fmt(bestDep(now))} IST` }); return ev; }
@@ -211,137 +332,171 @@ function describeChanges(f, was, now) {
     const b = bestDep(was), a = bestDep(now);
     if (b && a && Math.abs(Date.parse(a) - Date.parse(b)) >= 10 * 60000) {
       const late = Math.round((Date.parse(a) - Date.parse(now.sched_out || b)) / 60000);
-      ev.push({ kind: 'time', text: `Departure moved ${fmt(b)} → ${fmt(a)} IST${late >= 15 ? ` (${late} min late)` : ''}` });
+      ev.push({ kind: 'time', text: `Departure moved ${fmt(b)} → ${fmt(a)} IST${late >= 15 ? ` (${late} min late)` : ''}`, field: 'est_out', from: b, to: a });
     }
-    if (now.gate_out && now.gate_out !== was.gate_out) ev.push({ kind: 'gate', text: was.gate_out ? `Gate changed ${was.gate_out} → ${now.gate_out}` : `Departure gate ${now.gate_out}${now.terminal_out ? ', terminal ' + now.terminal_out : ''}` });
+    if (now.gate_out && now.gate_out !== was.gate_out) {
+      ev.push({ kind: 'gate', text: was.gate_out ? `Gate changed ${was.gate_out} → ${now.gate_out}` : `Departure gate ${now.gate_out}${now.terminal_out ? ', terminal ' + now.terminal_out : ''}`, field: 'gate_out', from: was.gate_out || null, to: now.gate_out });
+    }
   }
   if (now.baggage && now.baggage !== was.baggage) ev.push({ kind: 'baggage', text: `Bags on belt ${now.baggage}` });
   return ev;
 }
 
-// Combine two answers (e.g. AirLabs + Aviationstack): later one fills in delays/gates.
-function merge(base, extra) {
-  if (!extra) return base;
-  const out = { ...base };
-  for (const k of ['est_out', 'act_out', 'est_in', 'act_in', 'gate_out', 'terminal_out', 'gate_in', 'terminal_in', 'baggage', 'airline', 'ident_icao']) if (extra[k]) out[k] = extra[k];
-  for (const k of ['sched_out', 'sched_in', 'origin', 'dest', 'aircraft']) if (!out[k] && extra[k]) out[k] = extra[k];
-  const rank = { scheduled: 1, departed: 2, diverted: 3, landed: 4, cancelled: 5 };
-  if ((rank[extra.status] || 0) > (rank[out.status] || 0)) out.status = extra.status;
-  return out;
-}
-
-// Save new data for a flight, log what changed (these become alerts).
-function changesFor(id, f, was, data) {
+// Changes to save for new flight data: the data itself, events, what changed, flown path.
+function changesFor(key, c, data) {
+  const was = c.data || null;
   const ch = {};
   if (was) {
     for (const kf of ['act_out', 'act_in']) if (!data[kf] && was[kf]) data[kf] = was[kf];
     const rank = { scheduled: 1, departed: 2, diverted: 3, landed: 4, cancelled: 5 };
     if ((rank[was.status] || 0) > (rank[data.status] || 0)) data.status = was.status;
     if (!data.position && was.position && data.status === 'departed') data.position = was.position;
+    if (!data.gate_out && was.gate_out) data.gate_out = was.gate_out;
   }
-  const evs = describeChanges(f, was, data).map((e) => ({ ...e, at: nowIso() }));
-  ch[`flights.${id}.data`] = data;
-  ch[`flights.${id}.note`] = DELETE;
+  const now = nowIso();
+  const evs = describeChanges(was, data).map((e) => ({ ...e, at: now }));
+  ch.data = data;
+  ch.note = DELETE;
   if (evs.length) {
-    ch[`flights.${id}.events`] = [...evs.reverse(), ...(f.events || [])].slice(0, 30);
+    ch.events = [...evs.map(({ field, from, to, ...rest }) => rest).reverse(), ...(c.events || [])].slice(0, 30);
     const hot = evs.find((e) => ALERT_KINDS.includes(e.kind));
-    if (hot) ch[`flights.${id}.notice`] = hot.text;
+    if (hot) ch.notice = hot.text;
+    for (const e of evs) if (e.field) ch[`changes.${e.field}`] = { from: e.from, to: e.to, at: now };
   }
   if (data.position && data.status === 'departed') {
-    const t = f.track || [];
+    const t = (c.track || []).map((q) => (Array.isArray(q) ? { lat: q[0], lon: q[1] } : q));
     const last = t[t.length - 1];
-    if (!last || Math.abs(last[0] - data.position.lat) + Math.abs(last[1] - data.position.lon) > 0.05) {
-      ch[`flights.${id}.track`] = [...t, [+data.position.lat.toFixed(3), +data.position.lon.toFixed(3)]].slice(-150);
+    if (!last || Math.abs(last.lat - data.position.lat) + Math.abs(last.lon - data.position.lon) > 0.05) {
+      ch.track = [...t, { lat: +data.position.lat.toFixed(3), lon: +data.position.lon.toFixed(3) }].slice(-150);
     }
   }
   return ch;
 }
 
-async function lookupFlight(id, { force = false } = {}) {
-  const f = S.doc.flights[id];
-  if (!f) return;
-  const k = keys();
-  const was = f.data || null;
-  const changes = { [`flights.${id}.fetchedAt`]: nowIso() };
-  let result = null;
+// Save; if a full save is refused, still record that a check happened (so nothing retries in a loop).
+async function saveCache(key, changes) {
   try {
-    if (S.mode === 'demo') {
-      result = demo(f.ident, f.date, S.airports, todayKey());
-    } else if (k.airlabs && (usage().airlabs || 0) < AIRLABS_MONTHLY_CAP) {
-      changes[`usage.${monthKey()}.airlabs`] = INC(1);
-      result = await airlabs(f.ident, f.date, k.airlabs, S.airports, k.proxy);
-      // With AirLabs as the main source, Aviationstack (if added) fills in delays/gates on the travel day.
-      const d = result.found ? result.data : null;
-      const lastAvs = f.avsAt ? Date.parse(f.avsAt) : 0;
-      const wantAvs = k.aviationstack && (usage().avs || 0) < AVS_MONTHLY_CAP && (f.avsCount || 0) < 4 && (force || Date.now() - lastAvs > 120 * 60000) &&
-        d && ((bestDep(d) && Date.parse(bestDep(d)) - Date.now() < 6 * 3600e3 && !d.act_out) || (d.status === 'landed' && !(was && was.baggage)));
-      if (wantAvs) {
-        changes[`usage.${monthKey()}.avs`] = INC(1);
-        changes[`flights.${id}.avsAt`] = nowIso();
-        changes[`flights.${id}.avsCount`] = (f.avsCount || 0) + 1;
-        try { const r2 = await aviationstack(f.ident, f.date, k.aviationstack); if (r2.found) result.data = merge(result.data, r2.data); } catch (e) { console.warn(e); }
-      }
-    } else if (k.aviationstack) {
-      if ((usage().avs || 0) >= AVS_MONTHLY_CAP) { await S.store.update({ [`flights.${id}.note`]: 'Monthly free lookups used up (resets on the 1st). Live position still works.', [`flights.${id}.fetchedAt`]: nowIso() }); return; }
-      changes[`usage.${monthKey()}.avs`] = INC(1);
-      result = await aviationstack(f.ident, f.date, k.aviationstack);
-    } else {
-      await S.store.update({ [`flights.${id}.note`]: 'Add your free Aviationstack key in Settings to get times' });
-      return;
-    }
+    await S.db.update(`flightCache/${key}`, changes);
   } catch (e) {
-    changes[`flights.${id}.note`] = e.message;
-    await S.store.update(changes);
+    console.error(e);
+    try { await S.db.update(`flightCache/${key}`, { fetchedAt: nowIso(), posCheckedAt: nowIso(), note: "Couldn't save the latest update. It will try again later." }); } catch (e2) { console.error(e2); }
+  }
+}
+
+const inflight = new Set();
+async function lookupFlight(key, opts = {}) {
+  if (inflight.has(key)) return;          // never look the same flight up twice at once
+  inflight.add(key);
+  try { await lookupFlightNow(key, opts); } finally { inflight.delete(key); }
+}
+
+async function lookupFlightNow(key, { force = false } = {}) {
+  const c = S.cache[key];
+  if (!c) return;
+  const changes = { fetchedAt: nowIso() };
+  let result;
+  try {
+    result = S.mode === 'demo' ? demo(c.ident, c.date, S.airports, todayKey()) : await avsLookup(c.ident, c.date);
+  } catch (e) {
+    changes.note = e.message;
+    await saveCache(key, changes);
     if (force) toast(e.message, 6000);
     return;
   }
   if (!result.found) {
-    changes[`flights.${id}.note`] = result.reason === 'other_day' || (!was && f.date > todayKey())
-      ? 'Times appear on the day of travel'
-      : `Couldn't find ${pretty(f.ident)} on ${dayLabel(f.date)} yet. Check the flight number.`;
-    await S.store.update(changes);
+    changes.note = c.date > todayKey() ? 'Times appear on the day of travel' : `Couldn't find ${pretty(c.ident)} on ${dayLabel(c.date)} yet. Check the flight number.`;
+    await saveCache(key, changes);
     return;
   }
-  Object.assign(changes, changesFor(id, f, was, result.data));
-  await S.store.update(changes);
+  Object.assign(changes, changesFor(key, c, result.data));
+  await saveCache(key, changes);
 }
 
-// Free live position for flights that are (or should be) in the air.
-async function refreshPositions(now) {
-  if (S.mode === 'demo') return;
-  for (const [id, f] of Object.entries(S.doc.flights || {})) {
-    const d = f.data;
-    if (!d || ['landed', 'cancelled'].includes(d.status)) continue;
-    const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
-    if (isNaN(dep) || now < dep - 20 * 60000 || now > (isNaN(arr) ? dep + 18 * 3600e3 : arr + 90 * 60000)) continue;
-    if (f.posCheckedAt && now - Date.parse(f.posCheckedAt) < 4.5 * 60000) continue;
-    const cs = d.ident_icao || callsignFor(f.ident);
-    const ch = { [`flights.${id}.posCheckedAt`]: nowIso() };
-    const p = cs ? await adsbPosition(cs) : null;
-    if (p) {
-      const data = { ...d, position: p };
-      if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.status = 'departed'; }
-      if (data.act_out && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && (isNaN(arr) || Math.abs(now - arr) < 2 * 3600e3)) {
-        data.act_in = p.at; data.status = 'landed'; data.position = null;
-      }
-      Object.assign(ch, changesFor(id, f, d, data));
-    }
-    await S.store.update(ch);
+function inAirWindow(d, now) {
+  if (!d || ['landed', 'cancelled'].includes(d.status)) return false;
+  const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
+  return !isNaN(dep) && now >= dep - 20 * 60000 && now <= (isNaN(arr) ? dep + 18 * 3600e3 : arr + 90 * 60000);
+}
+
+// Free live position. Returns true if a new position was found.
+async function updatePosition(key, now) {
+  const c = S.cache[key];
+  const d = c.data;
+  // Callsign from the flight number the family typed (6E5183 -> IGO5183); older saved data may hold a partner airline's code.
+  const own = callsignFor(c.ident);
+  const cs = own && d.ident_icao && own.slice(0, 3) !== d.ident_icao.slice(0, 3) ? own : d.ident_icao || own;
+  const ch = { posCheckedAt: nowIso() };
+  // Where the plane should be now, for matching by route when the callsign doesn't match the flight number.
+  const A = S.airports[d.origin], B = S.airports[d.dest];
+  const from = A && { lat: A[3], lon: A[4] }, to = B && { lat: B[3], lon: B[4] };
+  const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
+  let expect = null;
+  if (from && to && !isNaN(dep) && now > dep) {
+    const f = isNaN(arr) || arr <= dep ? 0.3 : Math.min(0.95, Math.max(0.05, (now - dep) / (arr - dep)));
+    expect = along(from, to, f);
   }
+  // Planes already matched to my other flights can't be this one.
+  const exclude = [];
+  for (const [k, o] of Object.entries(S.cache)) {
+    if (k === key || !o || !o.adsb) continue;
+    if (o.adsb.hex) exclude.push(o.adsb.hex);
+    if (o.adsb.cs) exclude.push(o.adsb.cs);
+  }
+  const airline = (cs && /^[A-Z]{3}/.test(cs) && cs.slice(0, 3)) || null;
+  const r = await findPlane({ hex: (c.adsb && c.adsb.hex) || d.hex || null, callsign: cs, airline, from, to, expect, exclude });
+  const p = r.pos;
+  ch.posNote = p ? null : r.reached ? 'Not seen by the free tracking networks yet' : "Couldn't reach the free tracking networks from this phone";
+  if (p) {
+    ch.adsb = { hex: r.hex || null, cs: r.cs || null, how: r.how === 'hex' && c.adsb ? c.adsb.how : r.how };
+    const data = { ...d, position: p };
+    if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.status = 'departed'; }
+    if (data.act_out && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && (isNaN(arr) || Math.abs(now - arr) < 2 * 3600e3)) {
+      data.act_in = p.at; data.status = 'landed'; data.position = null;
+    }
+    Object.assign(ch, changesFor(key, c, data));
+  }
+  await saveCache(key, ch);
+  return !!p;
 }
 
-// Runs every minute on any phone that has the app open. The shared
-// "fetchedAt" time means one phone's lookup serves the whole family.
+// Refresh button: position is free so always fetched; times only if older than 30 minutes.
+async function refreshOne(key) {
+  const c = S.cache[key];
+  if (!c) return '';
+  const now = Date.now();
+  if (S.mode === 'demo') { await lookupFlight(key, { force: true }); return 'Up to date'; }
+  const parts = [];
+  if (inAirWindow(c.data, now)) parts.push((await updatePosition(key, now)) ? 'Position updated' : 'No new position yet');
+  const fresh = S.cache[key];
+  const last = fresh.fetchedAt ? Date.parse(fresh.fetchedAt) : 0;
+  const near = c.date <= addDays(todayKey(), 1) && c.date >= addDays(todayKey(), -1);
+  if (!near) parts.push('times appear on the day of travel');
+  else if (!fresh.data || now - last > 30 * 60000) { await lookupFlight(key, { force: true }); parts.push('times checked'); }
+  else parts.push(`times checked ${ago(fresh.fetchedAt)}`);
+  const msg = parts.join(' · ');
+  return msg.charAt(0).toUpperCase() + msg.slice(1);
+}
+
+// Every minute on any phone with the app open. Shared data means one lookup serves every family.
 async function refreshDue() {
-  if (!S.doc || S.refreshing || document.hidden) return;
+  if (!S.db || !S.ready || S.refreshing || document.hidden) return;
   S.refreshing = true;
   try {
     const now = Date.now();
-    for (const [id, f] of Object.entries(S.doc.flights || {})) {
-      if (f.date > addDays(todayKey(), 1) || f.date < addDays(todayKey(), -1)) continue; // free data only covers today/tomorrow
-      if (statusDue(f, f.data, now)) await lookupFlight(id);
+    const keys = Object.keys(trackedFlights());
+    for (const key of keys) {
+      const c = S.cache[key];
+      if (!c || c.date > addDays(todayKey(), 1) || c.date < addDays(todayKey(), -1)) continue;
+      if (statusDue(key, now)) await lookupFlight(key);
     }
-    await refreshPositions(now);
+    if (S.mode !== 'demo') {
+      for (const key of keys) {
+        const c = S.cache[key];
+        if (!c || !inAirWindow(c.data, now)) continue;
+        if (c.posCheckedAt && now - Date.parse(c.posCheckedAt) < 4.5 * 60000) continue;
+        await updatePosition(key, now);
+      }
+    }
   } catch (e) {
     console.warn(e);
   } finally {
@@ -349,39 +504,139 @@ async function refreshDue() {
   }
 }
 
-// ---------------- notifications (while the app is open or in the background) ----------------
+// ---------------- alerts ----------------
 function notifyNewEvents() {
-  if (!S.doc) return;
-  const seen = Number(ls.get('ff_seen_' + S.familyId) || 0);
-  let newest = seen;
+  const tracked = trackedFlights();
+  const first = S.notified === null;
+  const notified = S.notified || {};
   const fresh = [];
-  for (const [id, f] of Object.entries(S.doc.flights || {})) {
-    for (const e of f.events || []) {
-      const t = Date.parse(e.at);
-      if (t > seen && ALERT_KINDS.includes(e.kind)) fresh.push({ id, f, e });
-      if (t > newest) newest = t;
+  for (const key of Object.keys(tracked)) {
+    const c = S.cache[key];
+    if (!c) continue;
+    const newest = (c.events || []).reduce((m, e) => (e.at > m ? e.at : m), '');
+    if (!first && key in notified && newest > (notified[key] || '')) {
+      for (const e of c.events || []) if (e.at > (notified[key] || '') && ALERT_KINDS.includes(e.kind)) fresh.push({ key, e });
     }
+    if (newest) notified[key] = newest;
   }
-  ls.set('ff_seen_' + S.familyId, String(Math.max(newest, Date.now() - 1000)));
-  if (!seen || !fresh.length) return;
-  for (const { id, f, e } of fresh.slice(0, 3)) {
-    const who = (f.people || []).map((p) => person(p)).filter(Boolean).map((p) => firstName(p)).join(', ');
-    const title = `${who ? who + ' · ' : ''}${pretty(f.ident)}`;
-    showNotification(title, e.text, id);
+  S.notified = notified;
+  ls.set('ff_notified', JSON.stringify(notified));
+  for (const { key, e } of fresh.slice(0, 3)) {
+    const who = [];
+    for (const f of famList()) for (const fl of Object.values(f.doc.flights || {})) if (cacheKeyOf(fl.ident, fl.date) === key) for (const pid of fl.people || []) { const p = personOf(f.fid, pid); if (p) who.push(firstName(p)); }
+    const c = S.cache[key];
+    showNotification(`${[...new Set(who)].join(', ')}${who.length ? ' · ' : ''}${pretty(c.ident)}`, e.text, key);
   }
 }
 
-async function showNotification(title, body, id) {
+async function showNotification(title, body, key) {
   if (!('Notification' in window) || Notification.permission !== 'granted') { if (!document.hidden) toast(`${title}: ${body}`, 6000); return; }
   try {
     const reg = await navigator.serviceWorker.getRegistration();
-    if (reg) return reg.showNotification(title, { body, tag: 'flight-' + id, data: { url: location.pathname + '#/flight/' + id } });
+    const target = flightLink(key);
+    if (reg) return reg.showNotification(title, { body, tag: 'flight-' + key, data: { url: location.pathname + target } });
     new Notification(title, { body });
   } catch { toast(`${title}: ${body}`, 6000); }
 }
 
+function flightLink(key) {
+  for (const f of famList()) for (const [flid, fl] of Object.entries(f.doc.flights || {})) if (cacheKeyOf(fl.ident, fl.date) === key) return `#/flight/${f.fid}/${flid}`;
+  return '#/';
+}
+
+// ---------------- live data subscriptions ----------------
+function watchFamily(fid) {
+  if (S.fams[fid]) return;
+  const entry = (S.fams[fid] = { doc: undefined, members: {}, unsubs: [] });
+  const gone = (why) => {
+    const name = entry.doc && entry.doc.name;
+    stopFamily(fid);
+    setMyFamilyIds(myFamilyIds().filter((x) => x !== fid));
+    if (S.current === fid) { S.current = 'all'; ls.set('ff_current', 'all'); }
+    if (why) toast(name ? `You're no longer in ${name}` : why, 5000);
+    scheduleRender();
+  };
+  entry.unsubs.push(S.db.watch(`families/${fid}`, (doc) => {
+    if (!doc) return gone('That family was deleted');
+    entry.doc = doc;
+    syncCacheWatches();
+    scheduleRender();
+  }, (e) => { if (/permission/i.test(e.code + e.message)) gone('You were removed from a family'); }));
+  entry.unsubs.push(S.db.watchMembers(fid, (m) => { entry.members = m; scheduleRender(); }, () => {}));
+}
+
+function stopFamily(fid) {
+  const e = S.fams[fid];
+  if (!e) return;
+  e.unsubs.forEach((u) => { try { u(); } catch { /* ignore */ } });
+  delete S.fams[fid];
+  syncCacheWatches();
+}
+
+function syncCacheWatches() {
+  const want = trackedFlights();
+  for (const [key, info] of Object.entries(want)) {
+    if (S.cacheUnsubs[key]) continue;
+    S.cacheUnsubs[key] = S.db.watch(`flightCache/${key}`, (doc) => {
+      if (!doc) { S.db.ensure(`flightCache/${key}`, { ident: info.ident, date: info.date, createdAt: nowIso() }).catch(() => {}); return; }
+      S.cache[key] = doc;
+      notifyNewEvents();
+      scheduleRender();
+      setTimeout(refreshDue, 300);
+    }, () => {});
+  }
+  for (const key of Object.keys(S.cacheUnsubs)) if (!want[key]) { S.cacheUnsubs[key](); delete S.cacheUnsubs[key]; delete S.cache[key]; }
+}
+
+// Re-draw after data changes, but not while someone is typing or scanning.
+function scheduleRender() {
+  clearTimeout(scheduleRender.t);
+  scheduleRender.t = setTimeout(() => {
+    const path = location.hash.replace(/^#/, '').split('?')[0];
+    const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
+    if (['/scan', '/confirm', '/create', '/join', '/add'].includes(path) || typing) return;
+    route();
+  }, 120);
+}
+
 // ---------------- routing ----------------
-function go(hash) { if (location.hash !== hash) location.hash = hash; else route(); }
+// ---------------- navigation ----------------
+// Each history entry remembers how deep it is (history.state.d; the first screen is 0), so
+// "back" and "home" can step back through history instead of adding new entries. That keeps
+// the phone's back button from looping between screens.
+const depth = () => (history.state && history.state.d) || 0;
+function onNav() {
+  if (!location.hash.startsWith('#/flight/')) S.editTravellers = false;
+  S.menuOpen = false; S.whyMatch = false;
+  route();
+}
+function go(hash, { replace = false } = {}) {
+  if (hash === '#/' || hash === '#') return goHome();
+  if (location.hash === hash) return route();
+  if (replace) history.replaceState({ d: depth() }, '', hash);
+  else history.pushState({ d: depth() + 1 }, '', hash);
+  onNav();
+}
+function goHome() {
+  const d = depth();
+  if (d > 0) { S.after = '#/'; history.go(-d); return; }
+  if (location.hash !== '#/') history.replaceState({ d: 0 }, '', '#/');
+  onNav();
+}
+// After saving: show a screen with only Home behind it (so back doesn't return to the form).
+function goFromHome(hash) {
+  const d = depth();
+  if (d > 0) { S.after = '#/'; S.thenPush = hash; history.go(-d); return; }
+  if (location.hash !== '#/') history.replaceState({ d: 0 }, '', '#/');
+  history.pushState({ d: 1 }, '', hash);
+  S.lastDepth = 1;
+  onNav();
+}
+// In-app back arrow: same as the phone's back button, or to the given screen if there's nothing to go back to.
+function goBack(fallback) {
+  if (depth() > 0) { history.back(); return; }
+  go(fallback, { replace: true });
+}
 
 function cleanup() {
   S.maps.forEach((m) => { try { m.remove(); } catch { /* gone */ } });
@@ -402,18 +657,25 @@ function route() {
   cleanup();
   const [path, query = ''] = location.hash.replace(/^#/, '').split('?');
   const params = new URLSearchParams(query);
-  if (!S.store) return renderWelcome(path);
-  if (S.doc === undefined) { $app.innerHTML = '<div class="center"><p class="muted">Loading…</p></div>'; return; }
-  if (S.doc === null) return renderMissing();
   try {
-    if (path === '/whoami') return renderWhoAmI();
-    if (path.startsWith('/flight/')) return renderDetail(path.split('/')[2]);
+    if (!S.db) return renderWelcome();
+    if (path === '/create') return renderCreate();
+    if (path === '/join') return renderJoin(params.get('f') || '');
+    if (path.startsWith('/whoami/')) return renderWhoAmI(path.split('/')[2]);
+    if (path === '/settings') return renderSettings();
+    const ids = myFamilyIds();
+    if (!ids.length) return renderWelcome();
+    if (ids.some((fid) => !S.fams[fid] || S.fams[fid].doc === undefined)) { $app.innerHTML = '<div class="center"><p class="muted">Loading…</p></div>'; setNav(null); return; }
+    if (path.startsWith('/flight/')) return renderDetail(path.split('/')[2], path.split('/')[3]);
     if (path === '/add') return renderAdd();
     if (path === '/scan') return renderScan();
     if (path === '/confirm') return renderConfirm();
     if (path === '/people') return renderPeople();
-    if (path === '/settings') return renderSettings();
-    if (params.get('p')) { S.filter = params.get('p'); sessionStorage.setItem('ff_filter', S.filter); }
+    if (params.get('p')) {
+      const pid = params.get('p');
+      const p = famList().flatMap((f) => peopleOf(f.fid)).find((x) => x.id === pid);
+      if (p) S.filter = p.is_guest ? 'guests' : personKey(p);
+    }
     return renderHome();
   } catch (e) {
     console.error(e);
@@ -421,83 +683,152 @@ function route() {
   }
 }
 
-// Re-draw only when something visible changed (keeps maps steady).
-function onData(doc) {
-  const first = S.doc === undefined;
-  S.doc = doc;
-  if (S.me && doc && !person(S.me)) { S.me = null; ls.set('ff_me', null); }
-  notifyNewEvents();
-  const path = location.hash.replace(/^#/, '').split('?')[0];
-  const busy = ['/add', '/scan', '/confirm'].includes(path) || (path === '/people' && document.activeElement && document.activeElement.tagName === 'INPUT');
-  if (first || !busy) route();
-  setTimeout(refreshDue, 500);
+// ---------------- Home ----------------
+function famSwitcher() {
+  const fams = famList();
+  if (fams.length <= 1) return `<div class="eyebrow" style="padding-top:12px">${esc(fams[0] ? fams[0].name : '')}${S.mode === 'demo' ? ' · demo' : ''}</div>`;
+  const label = isAllView() ? 'All families' : fam(S.current).name;
+  const items = [{ fid: 'all', name: 'All families' }, ...fams].map((f) => `<button class="menu-item" data-act="pick-family" data-id="${f.fid}" aria-pressed="${(isAllView() ? 'all' : S.current) === f.fid}">${esc(f.name)}</button>`).join('');
+  return `<div class="fam-switch"><button class="eyebrow fam-btn" data-act="toggle-menu" aria-expanded="${S.menuOpen}">${esc(label)}${S.mode === 'demo' ? ' · demo' : ''} <span aria-hidden="true">▾</span></button>
+    ${S.menuOpen ? `<div class="menu" role="menu">${items}</div>` : ''}</div>`;
 }
 
-// ---------------- Home ----------------
+// "trackers haven't seen it since 18:04 near Bangalore" / "trackers haven't seen it yet"
+function estSeenText(v) {
+  const p = v.pos;
+  if (!p.seenAt) return "trackers haven't seen it yet, so this is where it should be";
+  let near = '';
+  if (p.seenPt && v.oPt && distanceKm(p.seenPt, v.oPt) < 60) near = ` near ${esc(v.oCity)}`;
+  else if (p.seenPt && v.dPt && distanceKm(p.seenPt, v.dPt) < 60) near = ` near ${esc(v.dCity)}`;
+  return `trackers haven't seen it since ${fmt(p.seenAt)} IST${near}, so this is where it should be`;
+}
+
+// Shown when the plane was found by route rather than by its flight number.
+function whyMatchBox(flight, v) {
+  const usual = callsignFor(flight.ident);
+  const plane = v.airline ? `the ${esc(v.airline)} plane` : 'the plane';
+  return `<div class="explain">
+    <div class="explain-h">Why “best match”?</div>
+    <p>This plane isn't broadcasting its flight number${usual ? ` (${esc(usual)})` : ''}, so we're showing ${plane} flying this route right now${flight.pos_cs ? ` (<b>${esc(flight.pos_cs)}</b>)` : ''}.</p>
+    <p>It's almost always right. Times, delays and gates aren't affected.</p>
+  </div>`;
+}
+
+function updatedLine(v) {
+  const bits = [];
+  if (v.pos && v.pos.estimated) bits.push(v.pos.seenAt ? `Estimated position · last seen ${fmt(v.pos.seenAt)}` : 'Estimated position · not seen by trackers yet');
+  else if (v.pos && v.pos.at) bits.push(`Position ${ago(v.pos.at)}${v.bestMatch ? ' · best match' : ''}`);
+  if (v.checkedAt) bits.push(`times checked ${ago(v.checkedAt)}`);
+  if (!bits.length) return '';
+  const t = bits.join(' · ');
+  return `<div class="updated">${ICON.clock}<span>${esc(t.charAt(0).toUpperCase() + t.slice(1))}</span></div>`;
+}
+
+// Location box: when the plane's location was last updated, plus a clear "Check now" button.
+// page = true on the flight page (adds the "Best match" explainer and fuller wording).
+function liveBox(v, { page = false, flight = null } = {}) {
+  const p = v.pos;
+  let state, main, sub = [];
+  if (p && p.estimated) {
+    state = 'est'; main = 'Estimated location';
+    sub.push(page ? estSeenText(v).replace(/^t/, 'T') : p.seenAt ? `Last seen by trackers at ${fmt(p.seenAt)} IST` : 'Not seen by trackers yet');
+  } else if (p && p.at) {
+    const mins = minsAgo(p.at);
+    state = mins <= 10 ? 'fresh' : 'stale';
+    main = `Location updated ${ago(p.at)}`;
+    sub.push(`at ${fmt(p.at)} IST`);
+    if (v.bestMatch) sub.push(page ? `<button class="info-link" data-act="why-match" aria-expanded="${!!S.whyMatch}">Best match <span aria-hidden="true">ⓘ</span></button>` : 'best match');
+  } else {
+    state = 'none';
+    main = v.checkedAt ? `Times checked ${ago(v.checkedAt)}` : 'Not checked yet';
+    if (v.checkedAt) sub.push(`at ${fmt(v.checkedAt)} IST`);
+    if (page && flight && flight.pos_note && v.statusKey === 'air') sub.push(esc(flight.pos_note));
+  }
+  if (page && p && v.checkedAt) sub.push(`times checked ${ago(v.checkedAt)}`);
+  return `<div class="live ${state}">
+    <div class="live-info"><div class="live-main"><span class="dot" aria-hidden="true"></span>${esc(main)}</div>
+      ${sub.length ? `<div class="live-sub">${sub.join(' · ')}</div>` : ''}</div>
+    <button class="check-btn" data-act="${page ? 'refresh' : 'refresh-card'}" data-id="${v.key}">${ICON.refresh}<span>Check now</span></button>
+  </div>${page && v.bestMatch && S.whyMatch ? whyMatchBox(flight, v) : ''}`;
+}
+
+const tagRow = (v) => (v.tags.length ? `<div class="tags">${v.tags.map((t) => `<span class="chg ${t.kind} ${t.isNew ? 'new' : ''}">${t.isNew ? '<i>NEW</i>' : ''}${esc(t.text)}</span>`).join('')}</div>` : '');
+const famTag = (v) => (isAllView() ? `<span class="fam-tag">${esc(v.famNames.join(' + '))}</span>` : '');
+
 function todayCard(v) {
   const t = v.travellers.map((p) => `<span class="tchip">${avatar(p, 'sm')}${esc(p.name)}${p.is_guest ? ' · guest' : ''}</span>`).join('');
-  const over = v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}">${ICON.pin}<span>Locating…</span></div>` : '';
-  const note = v.notice ? `<div class="note">${ICON.clock}${esc(v.notice)}</div>` : '';
-  return `<a class="card" href="#/flight/${v.id}">
-    <div class="h-row"><div class="grow"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:13px">${esc(v.airline)}</div></div>
+  const over = v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}"${v.pos.estimated ? ' data-est="1"' : ''}>${ICON.pin}<span>Locating…</span></div>` : '';
+  const href = `#/flight/${v.fid}/${v.id}`;
+  return `<div class="card">
+    <div class="h-row"><a class="grow card-link" href="${href}"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:11px">${esc(v.airline)} ${famTag(v)}</div></a>
       <span class="status ${v.cls}">${esc(v.label)}</span></div>
-    ${v.oPt && v.dPt ? `<div class="minimap" data-map="${v.id}"></div>` : ''}
+    <a class="card-link" href="${href}">
+    ${tagRow(v)}
+    ${v.oPt && v.dPt ? `<div class="minimap" data-map="${v.fid}/${v.id}"></div>` : ''}
     ${v.dep ? `<div class="times">
       <div><div class="lbl">${esc(v.o)} · ${esc(v.oCity)}</div><div class="t">${v.depText}<span class="z"> IST</span></div></div>
       <div class="mid">${esc(v.mid)}</div>
       <div style="text-align:right"><div class="lbl">${esc(v.dCity)} · ${esc(v.d)}</div><div class="t">${v.arrText}<span class="z"> IST ${v.plus}</span></div></div>
-    </div>` : `<div class="small-line" style="font-size:13px;font-weight:700">${esc(v.note)}</div>`}
+    </div>` : `<div class="small-line" style="font-size:11px;font-weight:700">${esc(v.note)}</div>`}
     ${v.local.map((l) => `<div class="small-line" style="text-align:right">${esc(l)}</div>`).join('')}
-    ${over}${note}
-    <div class="travellers">${t}</div></a>`;
+    ${over}</a>
+    ${liveBox(v)}
+    <a class="card-link" href="${href}"><div class="travellers">${t}</div></a></div>`;
 }
 
 function upcomingCard(v) {
   const names = v.travellers.map((p) => esc(firstName(p))).join(', ');
-  return `<a class="card up" href="#/flight/${v.id}">
+  return `<a class="card up" href="#/flight/${v.fid}/${v.id}">
     ${routeThumb(v)}
     <div class="grow">
-      <div class="h-row" style="justify-content:space-between"><span class="date-tag">${esc(dayLabel(v.depKey))}</span><span class="status ${v.cls}" style="font-size:11px;padding:4px 8px">${esc(v.statusKey === 'pending' ? 'Saved' : v.label)}</span></div>
-      <div class="route">${v.f.origin ? `${esc(v.o)} → ${esc(v.d)} ` : ''}<small>${esc(v.code)}</small></div>
-      <div style="font-size:13px;font-weight:700">${v.dep ? `${v.depText} – ${v.arrText} IST ${v.plus}` : esc(v.note)}</div>
+      <div class="h-row" style="justify-content:space-between"><span class="date-tag">${esc(dayLabel(v.depKey))}</span><span class="status ${v.cls}" style="font-size:11px;padding:4px 8px">${esc(v.statusKey === 'pending' ? (v.group === 'past' ? 'Past' : 'Saved') : v.label)}</span></div>
+      <div class="route">${v.f.origin ? `${esc(v.o)} → ${esc(v.d)} ` : ''}<small>${esc(v.code)}</small> ${famTag(v)}</div>
+      <div style="font-size:11px;font-weight:700">${v.dep ? `${v.depText} – ${v.arrText} IST ${v.plus}` : esc(v.note)}</div>
       ${v.local.map((l) => `<div class="small-line" style="margin-top:0">${esc(l)}</div>`).join('')}
-      ${v.notice ? `<div style="font-size:12px;color:var(--note-ink);font-weight:800;margin-top:2px">${esc(v.notice)}</div>` : ''}
-      <div class="h-row" style="margin-top:8px;gap:4px">${v.travellers.map((p) => avatar(p, 'sm')).join('')}<span class="muted" style="font-size:12px;font-weight:700;margin-left:4px">${names}</span></div>
+      ${tagRow(v)}
+      <div class="h-row" style="margin-top:8px;gap:4px">${v.travellers.map((p) => avatar(p, 'sm')).join('')}<span class="muted" style="font-size:11px;font-weight:700;margin-left:4px">${names}</span></div>
     </div></a>`;
 }
 
 function renderHome() {
   setNav('home');
   document.title = 'Family Flights';
-  const people = peopleList();
-  const all = flightRows().map(vm);
-  const shown = all.filter(matchesFilter);
+  const fams = viewFams();
+  const all = flightRowsIn(fams).map(vm);
+  const merged = isAllView() ? mergeDuplicates(all) : all;
+  const shown = merged.filter(matchesFilter);
   const sortKey = (v) => v.dep || v.depKey + 'T12';
   const today = shown.filter((v) => v.group === 'today').sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const upcoming = shown.filter((v) => v.group === 'upcoming').sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const past = shown.filter((v) => v.group === 'past').sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
+  // Person chips: everyone in the families being viewed, each name once.
+  const people = fams.flatMap((f) => peopleOf(f.fid));
+  const byName = new Map();
+  for (const p of people) if (!p.is_guest && !byName.has(personKey(p))) byName.set(personKey(p), { id: personKey(p), name: p.name, color: p.color });
   const hasGuests = people.some((p) => p.is_guest);
-  const chips = [{ id: 'all', name: 'Everyone', color: 'var(--accent)' }, ...people.filter((p) => !p.is_guest)]
+  if (S.filter !== 'all' && !(S.filter === 'guests' ? hasGuests : byName.has(S.filter))) S.filter = 'all';
+  const chips = byName.size + (hasGuests ? 1 : 0) > 1 ? [{ id: 'all', name: 'Everyone', color: 'var(--accent)' }, ...byName.values()]
     .concat(hasGuests ? [{ id: 'guests', name: 'Guests', color: '#8A6F5A' }] : [])
-    .map((c) => `<button class="chip" data-act="filter" data-id="${c.id}" aria-pressed="${String(S.filter) === String(c.id)}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join('');
+    .map((c) => `<button class="chip" data-act="filter" data-id="${c.id}" aria-pressed="${String(S.filter) === String(c.id)}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join('') : '';
   const n = (k) => `${k} flight${k === 1 ? '' : 's'}`;
-  const needKey = S.mode !== 'demo' && !keys().aviationstack && !keys().airlabs;
+  const noKey = S.mode !== 'demo' && S.config && !dataKeys().length;
+  const anyPeople = fams.some((f) => peopleOf(f.fid).length);
 
   let body;
-  if (!people.length) {
-    body = `<div class="empty" style="margin-top:24px">Start by adding the people in your family.<br><br><a class="btn primary" href="#/people">Add people</a></div>`;
-  } else if (!all.length) {
-    body = `<div class="empty" style="margin-top:24px">No flights yet.<br><br><a class="btn primary" href="#/add">Add a flight</a></div>`;
-  } else {
-    body = `
+  if (!anyPeople) body = `<div class="empty" style="margin-top:24px">Start by adding the people in your family.<br><br><a class="btn primary" href="#/people">Add people</a></div>`;
+  else if (!merged.length) body = `<div class="empty" style="margin-top:24px">No flights yet.<br><br><a class="btn primary" href="#/add">Add a flight</a></div>`;
+  else body = `
       <div class="section-head"><h2 class="section">Flying today</h2><span class="count">${esc(dayLabel(todayKey()))} · ${n(today.length)}</span></div>
       ${today.length ? `<div class="list">${today.map(todayCard).join('')}</div>` : `<div class="empty">No one${S.filter === 'all' ? '' : ' in this filter'} is flying today.</div>`}
       <div class="section-head" style="margin-top:28px"><h2 class="section">Upcoming</h2><span class="count">${n(upcoming.length)}</span></div>
-      ${upcoming.length ? `<div class="list" style="gap:12px">${upcoming.map(upcomingCard).join('')}</div>` : `<div class="empty">No upcoming flights${S.filter === 'all' ? '' : ' for this filter'}.</div>`}`;
-  }
+      ${upcoming.length ? `<div class="list" style="gap:12px">${upcoming.map(upcomingCard).join('')}</div>` : `<div class="empty">No upcoming flights${S.filter === 'all' ? '' : ' for this filter'}.</div>`}
+      ${past.length ? `<details class="past" data-past ${S.pastOpen ? 'open' : ''}>
+        <summary class="section-head" style="margin-top:28px"><h2 class="section">Earlier flights</h2><span class="count">${n(past.length)}</span><span class="chev" aria-hidden="true">▾</span></summary>
+        <div class="list" style="gap:12px;margin-top:10px">${past.map(upcomingCard).join('')}</div></details>` : ''}`;
 
   $app.innerHTML = `<div class="screen">
     <div class="top" style="padding-bottom:0">
-      <div class="eyebrow" style="padding-top:12px">${esc(S.doc.name || 'Our family')}${S.mode === 'demo' ? ' · demo' : S.mode === 'local' ? ' · this phone only' : ''}</div>
+      ${famSwitcher()}
       <div class="h-row">
         <button class="icon-btn" data-act="theme" aria-label="Switch to ${S.theme === 'dark' ? 'warm' : 'dark'} theme">${S.theme === 'dark' ? ICON.sun : ICON.moon}</button>
         <a class="icon-btn" href="#/settings" aria-label="Settings">${ICON.gear}</a>
@@ -505,10 +836,11 @@ function renderHome() {
     </div>
     <div class="h-row" style="justify-content:space-between;padding:0 4px">
       <div><h1>Flights</h1><div class="sub">Updated ${fmt(nowIso())} IST</div></div>
-      <a class="btn primary pill" href="#/add" style="min-height:44px;font-size:14px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
+      <a class="btn primary pill" href="#/add" style="min-height:40px;font-size:12px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
     </div>
-    ${needKey ? `<a class="warn-banner" href="#/settings" style="display:block;margin-top:12px;text-decoration:none">Add your free Aviationstack key in Settings to get flight times and delays.</a>` : ''}
-    ${people.length ? `<div class="chips">${chips}</div>` : ''}
+    ${S.mode === 'demo' ? `<div class="demo-bar"><span>You're viewing the <b>demo</b> with sample data.</span><button class="btn small mini" data-act="end-demo">Exit demo</button></div>` : ''}
+    ${noKey ? `<div class="warn-banner" style="margin-top:12px">Flight times aren't set up yet. The app owner needs to add a data key in Settings → Developer options.</div>` : ''}
+    ${chips ? `<div class="chips">${chips}</div>` : ''}
     ${body}
   </div>`;
   mountMaps();
@@ -517,9 +849,11 @@ function renderHome() {
 
 function mountMaps() {
   $app.querySelectorAll('[data-map]').forEach((el) => {
-    const f = S.doc.flights[el.dataset.map];
-    if (!f) return;
-    const m = drawFlight(el, vm(flightRow(el.dataset.map, f)), { interactive: el.dataset.interactive === '1', theme: S.theme });
+    const [fid, flid] = el.dataset.map.split('/');
+    const f = fam(fid);
+    const fl = f && f.doc.flights[flid];
+    if (!fl) return;
+    const m = drawFlight(el, vm(flightRow(fid, flid, fl)), { interactive: el.dataset.interactive === '1', theme: S.theme });
     if (m) S.maps.push(m);
   });
 }
@@ -532,68 +866,80 @@ async function fillPlaceNames() {
     const [lat, lon] = el.dataset.over.split(',').map(Number);
     const p = describePlace(lat, lon);
     const span = el.querySelector('span');
-    if (p && span) span.textContent = el.dataset.long ? p.text : p.short;
+    let t = p && (el.dataset.long ? p.text : p.short);
+    if (t && el.dataset.est) t = 'Probably ' + t.charAt(0).toLowerCase() + t.slice(1);
+    if (t && span) span.textContent = t;
   }
 }
 
 // ---------------- Flight detail ----------------
-function renderDetail(id) {
+function renderDetail(fid, flid) {
   setNav(null);
-  const raw = S.doc.flights[id];
+  const f = fam(fid);
+  const raw = f && f.doc.flights[flid];
   if (!raw) { toast('That flight was removed'); return go('#/'); }
-  const flight = flightRow(id, raw);
+  const flight = flightRow(fid, flid, raw);
   const v = vm(flight);
+  // Opening the flight marks its change tags as seen on this phone.
+  if (v.tags.some((t) => t.isNew)) { S.seen[v.key] = nowIso(); saveSeen(); }
   document.title = `${v.code} · Family Flights`;
   const seenAgo = v.pos && v.pos.at ? minsAgo(v.pos.at) : null;
   const evs = flight.events.map((e) => `<div class="ev ${ALERT_KINDS.includes(e.kind) ? 'hot' : ''}"><i></i><div><b>${esc(e.text)}</b><span>${esc(dayKey(e.at) === todayKey() ? 'Today' : dayLabel(dayKey(e.at)))} ${fmt(e.at)} IST</span></div></div>`).join('');
-  const people = peopleList();
+  const people = peopleOf(fid);
   const travellers = S.editTravellers
     ? `<div class="people-pick">${people.map((p) => `<button class="pick" data-act="tt" data-id="${p.id}" aria-pressed="${v.travellers.some((t) => t.id === p.id)}">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>
        <button class="btn small block" data-act="edit-done" style="margin-top:12px">Done</button>`
-    : v.travellers.map((p) => `<div class="row">${avatar(p, 'lg')}<div class="grow" style="font-weight:800">${esc(p.name)}${p.is_guest ? ' <span class="tag">GUEST</span>' : ''}</div><span class="muted" style="font-size:13px;font-weight:700">${p.seat ? 'Seat ' + esc(p.seat) : ''}</span></div>`).join('');
+    : v.travellers.map((p) => `<div class="row">${avatar(p, 'lg')}<div class="grow" style="font-weight:800">${esc(p.name)}${p.is_guest ? ' <span class="tag">GUEST</span>' : ''}</div><span class="muted" style="font-size:11px;font-weight:700">${p.seat ? 'Seat ' + esc(p.seat) : ''}</span></div>`).join('');
   const depLbl = flight.act_out ? 'Departed' : 'Departs', arrLbl = flight.act_in ? 'Landed' : 'Arrives';
   const lateBy = flight.sched_out && v.dep ? Math.round((Date.parse(v.dep) - Date.parse(flight.sched_out)) / 60000) : 0;
   const headline = v.statusKey === 'air' ? (v.mid.includes('lands in') ? 'Lands in ' + v.mid.split('lands in ')[1] : 'Landing now')
     : v.statusKey === 'landed' ? `Landed at ${fmt(flight.act_in)} IST`
     : v.statusKey === 'cancelled' ? 'This flight was cancelled'
     : v.dep ? (v.mid || `Departs ${dayLabel(v.depKey)}`) : v.note;
-  const sub = (sched, best) => (sched ? (best !== sched ? 'Scheduled ' + fmt(sched) : 'On time') : '');
+  const ch = flight.changes || {};
+  const timeChanged = !flight.act_out && lateBy >= 5;
+  const depSub = flight.sched_out ? (timeChanged ? `<s>${fmt(flight.sched_out)}</s> <b class="chg-text">${lateBy} min late</b>` : v.dep !== flight.sched_out ? 'Scheduled ' + fmt(flight.sched_out) + (lateBy >= 5 ? ` · ${lateBy} min late` : '') : 'On time') : '';
+  const gateChanged = ch.gate_out && ch.gate_out.from && ch.gate_out.to === flight.gate_out;
+  const gateHtml = flight.gate_out ? (gateChanged ? `Gate <s>${esc(ch.gate_out.from)}</s> <b class="chg-text">${esc(flight.gate_out)}</b>` : 'Gate ' + esc(flight.gate_out)) : '';
+  const famLabel = multi() ? ` · ${esc(f.name)}` : '';
 
   $app.innerHTML = `<div class="screen">
     <div class="bar">
       <a class="icon-btn" href="#/" aria-label="Back to flights">${ICON.back}</a>
-      <div class="grow"><div style="font-size:20px;font-weight:var(--heavy)">${esc(v.code)}${v.airline ? ' · ' + esc(v.airline) : ''}</div>
-        <div class="muted" style="font-size:13px;font-weight:700">${esc(dayLabel(v.depKey))}${flight.origin ? ` · ${esc(v.oCity)} → ${esc(v.dCity)}` : ''}</div></div>
+      <div class="grow"><div style="font-size:17px;font-weight:var(--heavy)">${esc(v.code)}${v.airline ? ' · ' + esc(v.airline) : ''}</div>
+        <div class="muted" style="font-size:11px;font-weight:700">${esc(dayLabel(v.depKey))}${flight.origin ? ` · ${esc(v.oCity)} → ${esc(v.dCity)}` : ''}${famLabel}</div></div>
       <span class="status ${v.cls}">${esc(v.label)}</span>
     </div>
-    ${v.oPt && v.dPt ? `<div class="bigmap" data-map="${v.id}" data-interactive="1"></div>` : ''}
-    ${v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:15px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
-      <div class="small-line" style="margin-top:2px">Live position ${seenAgo <= 1 ? 'just now' : seenAgo + ' min ago'}${seenAgo > 15 ? ' · signal gaps are normal over the sea' : ''}</div>` : ''}
+    ${v.tags.length ? `<div class="tags" style="margin:4px 0 10px">${v.tags.map((t) => `<span class="chg ${t.kind}">${esc(t.text)}</span>`).join('')}</div>` : ''}
+    ${v.oPt && v.dPt ? `<div class="bigmap" data-map="${fid}/${flid}" data-interactive="1"></div>` : ''}
+    ${v.pos && v.pos.estimated ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" data-est="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
+`
+    : v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>` : ''}
+    ${liveBox(v, { page: true, flight })}
     <section class="panel">
-      <div class="h-row" style="justify-content:space-between;align-items:baseline"><div style="font-size:18px;font-weight:var(--heavy)">${esc(headline)}</div>
+      <div class="h-row" style="justify-content:space-between;align-items:baseline"><div style="font-size:15px;font-weight:var(--heavy)">${esc(headline)}</div>
         ${v.statusKey === 'air' ? `<div style="font-weight:800;color:var(--accent-text)">${Math.round(v.progress * 100)}%</div>` : ''}</div>
       ${['air', 'landed'].includes(v.statusKey) ? `<div class="progress"><div style="width:${Math.round(v.progress * 100)}%"></div></div>` : ''}
       ${v.dep ? `<div class="grid2">
-        <div><div class="k">${depLbl} · ${esc(v.o)}</div><div class="v">${v.depText} <span style="font-size:13px" class="muted">IST</span></div>
-          <div class="muted" style="font-size:13px">${sub(flight.sched_out, v.dep)}${lateBy >= 5 ? ` · ${lateBy} min late` : ''}</div>
-          ${v.oTz !== IST ? `<div class="muted" style="font-size:12px">${fmt(v.dep, v.oTz)} local time</div>` : ''}
-          <div style="font-size:13px;font-weight:800;margin-top:6px">${[flight.terminal_out && 'Terminal ' + esc(flight.terminal_out), flight.gate_out && 'Gate ' + esc(flight.gate_out)].filter(Boolean).join(' · ')}</div></div>
-        <div style="text-align:right"><div class="k">${arrLbl} · ${esc(v.d)}</div><div class="v">${v.arrText} <span style="font-size:13px" class="muted">IST ${v.plus}</span></div>
-          <div class="muted" style="font-size:13px">${sub(flight.sched_in, v.arr)}</div>
-          ${v.dTz !== IST && v.arr ? `<div class="muted" style="font-size:12px">${fmt(v.arr, v.dTz)} local time</div>` : ''}
-          <div style="font-size:13px;font-weight:800;margin-top:6px">${[flight.terminal_in && 'Terminal ' + esc(flight.terminal_in), flight.baggage && 'Belt ' + esc(flight.baggage)].filter(Boolean).join(' · ')}</div></div>
+        <div><div class="k">${depLbl} · ${esc(v.o)}</div><div class="v ${timeChanged ? 'chg-text' : ''}">${v.depText} <span style="font-size:11px" class="muted">IST</span></div>
+          <div class="muted" style="font-size:11px">${depSub}</div>
+          ${v.oTz !== IST ? `<div class="muted" style="font-size:11px">${fmt(v.dep, v.oTz)} local time</div>` : ''}
+          <div style="font-size:11px;font-weight:800;margin-top:6px">${[flight.terminal_out && 'Terminal ' + esc(flight.terminal_out), gateHtml].filter(Boolean).join(' · ')}</div></div>
+        <div style="text-align:right"><div class="k">${arrLbl} · ${esc(v.d)}</div><div class="v">${v.arrText} <span style="font-size:11px" class="muted">IST ${v.plus}</span></div>
+          <div class="muted" style="font-size:11px">${flight.sched_in ? (v.arr !== flight.sched_in ? 'Scheduled ' + fmt(flight.sched_in) : 'On time') : ''}</div>
+          ${v.dTz !== IST && v.arr ? `<div class="muted" style="font-size:11px">${fmt(v.arr, v.dTz)} local time</div>` : ''}
+          <div style="font-size:11px;font-weight:800;margin-top:6px">${[flight.terminal_in && 'Terminal ' + esc(flight.terminal_in), flight.baggage && 'Belt ' + esc(flight.baggage)].filter(Boolean).join(' · ')}</div></div>
       </div>` : ''}
       ${v.pos || flight.aircraft ? `<div class="stats">
         ${v.pos && v.pos.alt != null ? `<div class="stat"><div class="k">Altitude</div><b>${Number(v.pos.alt).toLocaleString('en-IN')} ft</b></div>` : ''}
         ${v.pos && v.pos.speed != null ? `<div class="stat"><div class="k">Speed</div><b>${v.pos.speed} km/h</b></div>` : ''}
         ${flight.aircraft ? `<div class="stat"><div class="k">Aircraft</div><b>${esc(flight.aircraft)}</b></div>` : ''}</div>` : ''}
     </section>
-    <section class="panel"><div class="h-row" style="justify-content:space-between"><h3 style="margin:0">Travelling</h3>${S.editTravellers ? '' : '<button class="btn small" data-act="edit-travellers" style="min-height:40px">Edit</button>'}</div>
+    <section class="panel"><div class="h-row" style="justify-content:space-between"><h3 style="margin:0">Travelling</h3>${S.editTravellers ? '' : '<button class="btn small" data-act="edit-travellers" style="min-height:34px">Edit</button>'}</div>
       <div style="margin-top:8px">${travellers}</div></section>
     <section class="panel"><h3>Updates</h3><div class="events">${evs || '<span class="muted">No updates yet.</span>'}</div></section>
     <div style="display:flex;gap:10px;margin:16px 0 24px">
-      <button class="btn grow" data-act="refresh" data-id="${id}">Check now</button>
-      <button class="btn danger grow" data-act="remove-flight" data-id="${id}">Remove flight</button>
+      <button class="btn danger grow" data-act="remove-flight" data-fid="${fid}" data-id="${flid}">Remove flight</button>
     </div>
   </div>`;
   mountMaps();
@@ -601,23 +947,39 @@ function renderDetail(id) {
 }
 
 // ---------------- Add flight ----------------
+function famPicker(act, selected) {
+  if (!multi()) return '';
+  return `<div><div class="f-label">Family</div><div class="people-pick">${famList().map((f) => `<button type="button" class="pick fam" data-act="${act}" data-id="${f.fid}" aria-pressed="${f.fid === selected}">${esc(f.name)}</button>`).join('')}</div></div>`;
+}
+
+function defaultFam() {
+  const fams = famList();
+  if (!isAllView() && fam(S.current)) return S.current;
+  const last = ls.get('ff_last_fam');
+  return fams.some((f) => f.fid === last) ? last : fams[0].fid;
+}
+
 function renderAdd() {
   setNav(null);
   document.title = 'Add flight · Family Flights';
-  const pre = S.addPicked || new Set(S.me ? [S.me] : []);
+  if (!S.addFam || !fam(S.addFam)) S.addFam = defaultFam();
+  const fid = S.addFam;
+  const me = myPersonId(fid);
+  const pre = S.addPicked || new Set(me && personOf(fid, me) ? [me] : []);
   S.addPicked = pre;
-  const picks = peopleList().map((p) => `<button type="button" class="pick" data-act="pick" data-id="${p.id}" aria-pressed="${pre.has(p.id)}">${avatar(p)}${esc(p.name)}${p.is_guest ? ' · guest' : ''}</button>`).join('');
+  const picks = peopleOf(fid).map((p) => `<button type="button" class="pick" data-act="pick" data-id="${p.id}" aria-pressed="${pre.has(p.id)}">${avatar(p)}${esc(p.name)}${p.is_guest ? ' · guest' : ''}</button>`).join('');
   $app.innerHTML = `<div class="screen">
     <div class="bar"><a class="icon-btn" href="#/" aria-label="Close">${ICON.close}</a><h1>Add a flight</h1></div>
     <form class="stack" id="add-form" style="padding-top:8px" novalidate>
+      ${famPicker('add-fam', fid)}
       <div><label class="f" for="fn">Flight number</label>
         <input class="input" id="fn" name="ident" placeholder="e.g. 6E 2134" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase" value="${esc(S.addIdent || '')}" required></div>
       <div><label class="f" for="dt">Date of travel</label>
         <input class="input" id="dt" name="date" type="date" value="${esc(S.addDate || todayKey())}" min="${addDays(todayKey(), -1)}" required></div>
-      <div><div class="h-row" style="justify-content:space-between;margin-bottom:8px"><span class="f-label" style="margin:0">Who's travelling?</span><span class="muted" style="font-size:12px;font-weight:800" id="picked-count">${pre.size ? pre.size + ' selected' : 'Pick at least one'}</span></div>
+      <div><div class="h-row" style="justify-content:space-between;margin-bottom:8px"><span class="f-label" style="margin:0">Who's travelling?</span><span class="muted" style="font-size:11px;font-weight:800" id="picked-count">${pre.size ? pre.size + ' selected' : 'Pick at least one'}</span></div>
         <div class="people-pick">${picks}<a class="pick add" href="#/people?from=add">${ICON.plus}New person</a></div></div>
       <button class="btn primary block" type="submit" id="add-btn">Add flight</button>
-      <div class="muted" style="font-size:13px;font-weight:700;text-align:center;margin-top:-6px">Route and times are filled in automatically, in IST.</div>
+      <div class="muted" style="font-size:11px;font-weight:700;text-align:center;margin-top:-6px">Route and times are filled in automatically, in IST.</div>
     </form>
     <div style="padding:24px 0">
       <div class="f-label" style="margin-bottom:10px">Already checked in? Use the boarding pass</div>
@@ -629,28 +991,33 @@ function renderAdd() {
   </div>`;
 }
 
-async function addFlight({ ident, date, people, seats = {}, source = 'manual', from = null, to = null }) {
+async function addFlight({ fid, ident, date, people, seats = {}, source = 'manual', from = null, to = null }) {
   const id0 = normalizeIdent(ident);
   if (!id0) throw new Error('Type a flight number like 6E 2134 or AI 865');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Pick the date of travel');
   if (!people.length) throw new Error("Pick who's travelling");
-  const existing = Object.entries(S.doc.flights || {}).find(([, f]) => f.ident === id0 && f.date === date);
+  const f = fam(fid);
+  ls.set('ff_last_fam', fid);
+  const key = cacheKeyOf(id0, date);
+  await S.db.ensure(`flightCache/${key}`, { ident: id0, date });
+  const existing = Object.entries(f.doc.flights || {}).find(([, x]) => x.ident === id0 && x.date === date);
   if (existing) {
-    const [id, f] = existing;
-    await S.store.update({ [`flights.${id}.people`]: [...new Set([...(f.people || []), ...people])], [`flights.${id}.seats`]: { ...(f.seats || {}), ...seats } });
-    return { id, merged: true };
+    const [flid, x] = existing;
+    await S.db.update(`families/${fid}`, { [`flights.${flid}.people`]: [...new Set([...(x.people || []), ...people])], [`flights.${flid}.seats`]: { ...(x.seats || {}), ...seats } });
+    return { fid, id: flid, merged: true };
   }
-  const id = newId();
-  const me = S.me && person(S.me);
-  await S.store.update({
-    [`flights.${id}`]: {
+  const flid = newId(8);
+  const me = personOf(fid, myPersonId(fid));
+  await S.db.update(`families/${fid}`, {
+    [`flights.${flid}`]: {
       ident: id0, date, people, seats, from, to, createdAt: nowIso(),
       events: [{ kind: 'added', text: `Added${me ? ' by ' + firstName(me) : ''}${source === 'scan' ? ' from a boarding pass' : ''}`, at: nowIso() }],
     },
   });
-  // Look it up straight away if it's today (tomorrow's flights are looked up on the day, to save free lookups).
-  if (S.mode === 'demo' || keys().airlabs ? date <= addDays(todayKey(), 1) && date >= addDays(todayKey(), -1) : date === todayKey()) lookupFlight(id, { force: true });
-  return { id, merged: false };
+  // Today's flights are looked up straight away by the regular check (see statusDue);
+  // the shared cache means a flight another family already tracks costs nothing.
+  setTimeout(refreshDue, 600);
+  return { fid, id: flid, merged: false };
 }
 
 async function submitAdd(form) {
@@ -658,10 +1025,10 @@ async function submitAdd(form) {
   const btn = document.getElementById('add-btn');
   btn.disabled = true; btn.textContent = 'Adding…';
   try {
-    const r = await addFlight({ ident: S.addIdent, date: S.addDate, people: [...S.addPicked] });
+    const r = await addFlight({ fid: S.addFam, ident: S.addIdent, date: S.addDate, people: [...S.addPicked] });
     S.addIdent = S.addDate = null; S.addPicked = null;
     toast(r.merged ? 'Added to the existing flight' : 'Flight added');
-    go(`#/flight/${r.id}`);
+    goFromHome(`#/flight/${r.fid}/${r.id}`);
   } catch (e) {
     toast(e.message);
     btn.disabled = false; btn.textContent = 'Add flight';
@@ -672,7 +1039,8 @@ async function submitAdd(form) {
 function handleBarcode(text) {
   const pass = parseBCBP(text);
   if (!pass) { toast("That barcode isn't a boarding pass. Try again."); return false; }
-  const matched = matchPerson(pass, peopleList());
+  if (!S.addFam || !fam(S.addFam)) S.addFam = defaultFam();
+  const matched = matchPerson(pass, peopleOf(S.addFam));
   S.scan = { pass, personId: matched ? matched.id : null, others: new Set() };
   go('#/confirm');
   return true;
@@ -707,24 +1075,25 @@ async function onUpload(file) {
 function renderConfirm() {
   setNav(null);
   if (!S.scan) return go('#/add');
+  const fid = S.addFam;
   const { pass, personId, others } = S.scan;
-  const matched = person(personId);
+  const matched = personOf(fid, personId);
   const A = S.airports;
-  const people = peopleList();
+  const people = peopleOf(fid);
   const legs = pass.legs.map((l) => {
     const o = A[l.from], d = A[l.to];
     return `<div class="panel" style="margin-top:12px">
       <div class="k">From the boarding pass</div>
       <div class="h-row" style="justify-content:space-between;margin-top:10px">
-        <div><div class="code" style="font-size:24px">${esc(pretty(l.ident))}</div><div class="muted" style="font-weight:700;font-size:14px">${esc(dayLabel(l.date))}</div></div>
-        <div style="text-align:right"><div style="font-size:22px;font-weight:var(--heavy)">${esc(l.from)} → ${esc(l.to)}</div>
-          <div class="muted" style="font-weight:700;font-size:14px">${l.seat ? 'Seat ' + esc(l.seat) + ' · ' : ''}PNR ${esc(l.pnr)}</div></div>
+        <div><div class="code" style="font-size:21px">${esc(pretty(l.ident))}</div><div class="muted" style="font-weight:700;font-size:12px">${esc(dayLabel(l.date))}</div></div>
+        <div style="text-align:right"><div style="font-size:19px;font-weight:var(--heavy)">${esc(l.from)} → ${esc(l.to)}</div>
+          <div class="muted" style="font-weight:700;font-size:12px">${l.seat ? 'Seat ' + esc(l.seat) + ' · ' : ''}PNR ${esc(l.pnr)}</div></div>
       </div>
-      <div class="muted" style="font-size:13px;margin-top:8px">${esc((o && o[1]) || l.from)} → ${esc((d && d[1]) || l.to)}. Times are looked up live after you add it.</div>
+      <div class="muted" style="font-size:11px;margin-top:8px">${esc((o && o[1]) || l.from)} → ${esc((d && d[1]) || l.to)}. Times are looked up live after you add it.</div>
     </div>`;
   }).join('');
   const who = matched
-    ? `<div class="row">${avatar(matched, 'lg')}<div class="grow"><b style="font-size:16px">${esc(matched.name)}</b><div class="muted" style="font-size:12px;font-weight:700">Matched from “${esc(pass.rawName)}”</div></div>
+    ? `<div class="row">${avatar(matched, 'lg')}<div class="grow"><b style="font-size:14px">${esc(matched.name)}</b><div class="muted" style="font-size:11px;font-weight:700">Matched from “${esc(pass.rawName)}”</div></div>
         <button class="btn small" data-act="unmatch">Change</button></div>`
     : `<div style="font-weight:800;margin-bottom:8px">Who is ${esc(pass.fullName || pass.rawName)}?</div>
        <div class="people-pick">${people.map((p) => `<button class="pick" data-act="match" data-id="${p.id}">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>
@@ -732,13 +1101,14 @@ function renderConfirm() {
          <button class="btn small" data-act="new-from-pass" data-guest="1">Add as guest</button></div>`;
   const rest = people.filter((p) => p.id !== personId);
   const total = (matched ? 1 : 0) + others.size;
-  const firstOther = person([...others][0]);
+  const firstOther = personOf(fid, [...others][0]);
   $app.innerHTML = `<div class="screen">
     <div class="bar"><a class="icon-btn" href="#/add" aria-label="Back">${ICON.back}</a><h1>Check and confirm</h1></div>
     <div class="ok-banner"><span class="avatar" style="background:var(--ok-fg);color:var(--card)">${ICON.check}</span><div>Boarding pass read${pass.legs.length > 1 ? ` · ${pass.legs.length} flights` : ''}</div></div>
+    ${multi() ? `<div style="margin-top:12px">${famPicker('scan-fam', fid)}</div>` : ''}
     ${legs}
     <section class="panel"><div class="k" style="margin-bottom:10px">Passenger on the pass</div>${who}
-      ${rest.length ? `<div style="height:1px;background:var(--line);margin:14px 0"></div><div style="font-weight:900;font-size:14px">Anyone else on this flight?</div>
+      ${rest.length ? `<div style="height:1px;background:var(--line);margin:14px 0"></div><div style="font-weight:900;font-size:12px">Anyone else on this flight?</div>
       <div class="people-pick" style="margin-top:10px">${rest.map((p) => `<button class="pick" data-act="other" data-id="${p.id}" aria-pressed="${others.has(p.id)}">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>` : ''}
     </section>
     <div class="stack" style="margin:16px 0 24px;gap:10px">
@@ -753,83 +1123,108 @@ async function confirmAdd(again) {
   const { pass, personId, others } = S.scan;
   const people = [personId, ...others].filter(Boolean);
   if (!people.length) return toast('Choose who this boarding pass belongs to');
-  let firstId = null;
+  let first = null;
   try {
     for (const l of pass.legs) {
       const seats = personId && l.seat ? { [personId]: l.seat } : {};
-      const r = await addFlight({ ident: l.ident, date: l.date, people, seats, source: 'scan', from: l.from, to: l.to });
-      firstId = firstId || r.id;
+      const r = await addFlight({ fid: S.addFam, ident: l.ident, date: l.date, people, seats, source: 'scan', from: l.from, to: l.to });
+      first = first || r;
     }
     S.scan = null;
-    if (again) { toast('Added. Scan the next pass.'); go('#/scan'); } else go(`#/flight/${firstId}`);
+    if (again) { toast('Added. Scan the next pass.'); go('#/scan', { replace: true }); } else goFromHome(`#/flight/${first.fid}/${first.id}`);
   } catch (e) { toast(e.message); }
 }
 
 // ---------------- People ----------------
-function personLine(p) {
-  const vs = flightRows().map(vm).filter((v) => v.travellers.some((t) => t.id === p.id) && v.group !== 'past');
+function personLine(fid, p) {
+  const vs = flightRowsIn([fam(fid)]).map(vm).filter((v) => v.travellers.some((t) => t.id === p.id) && v.group !== 'past');
   const air = vs.find((v) => v.statusKey === 'air');
   if (air) return `<span class="s" style="color:var(--air-fg)">Flying now · ${esc(air.code)} to ${esc(air.dCity)}</span>`;
   const next = vs.filter((v) => !['landed', 'cancelled'].includes(v.statusKey)).sort((a, b) => (a.dep || a.depKey).localeCompare(b.dep || b.depKey))[0];
   if (!next) return `<span class="s">No upcoming flights</span>`;
   const when = next.depKey === todayKey() && next.dep ? `Today ${next.depText} IST` : dayLabel(next.depKey);
   const warn = next.statusKey === 'delayed' ? ' · delayed' : '';
-  const route = next.f.origin ? ` · ${esc(next.o)} → ${esc(next.d)}` : ` · ${esc(next.code)}`;
-  return `<span class="s" style="${warn ? 'color:var(--warn-fg)' : ''}">${p.is_guest ? 'Arriving' : 'Next'}: ${esc(when)}${route}${warn}</span>`;
+  const r = next.f.origin ? ` · ${esc(next.o)} → ${esc(next.d)}` : ` · ${esc(next.code)}`;
+  return `<span class="s" style="${warn ? 'color:var(--warn-fg)' : ''}">${p.is_guest ? 'Arriving' : 'Next'}: ${esc(when)}${r}${warn}</span>`;
+}
+
+function memberName(fid, uid, m) {
+  const p = m && m.personId ? personOf(fid, m.personId) : null;
+  return p ? p.name : 'New member';
 }
 
 function renderPeople() {
   setNav('people');
   document.title = 'People · Family Flights';
-  const people = peopleList();
+  const fams = famList();
+  if (!S.peopleFam || !fam(S.peopleFam)) S.peopleFam = !isAllView() && fam(S.current) ? S.current : fams[0].fid;
+  const f = fam(S.peopleFam);
+  const fid = f.fid;
+  const people = peopleOf(fid);
   const fromAdd = location.hash.includes('from=add');
+  if (fromAdd && S.addFam && fam(S.addFam)) S.peopleFam = S.addFam;
   const showForm = S.showPersonForm || !people.length || fromAdd;
-  const fam = people.filter((p) => !p.is_guest), guests = people.filter((p) => p.is_guest);
-  const row = (p) => `<div class="prow"><a href="#/?p=${p.id}">${avatar(p, 'lg')}<span class="grow"><b>${esc(p.name)}${p.is_guest ? ' <span class="tag">GUEST</span>' : ''}</b>${personLine(p)}</span></a>
+  const fam1 = people.filter((p) => !p.is_guest), guests = people.filter((p) => p.is_guest);
+  const row = (p) => `<div class="prow"><a href="#/?p=${p.id}" data-fam="${fid}">${avatar(p, 'lg')}<span class="grow"><b>${esc(p.name)}${p.is_guest ? ' <span class="tag">GUEST</span>' : ''}</b>${personLine(fid, p)}</span></a>
     <button class="icon-btn" style="border:0;background:transparent" data-act="remove-person" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">${ICON.x}</button></div>`;
+  const admins = f.doc.admins || [];
+  const memberRows = Object.entries(f.members).sort((a, b) => (a[1].joinedAt || '').localeCompare(b[1].joinedAt || '')).map(([uid, m]) => {
+    const isAdm = admins.includes(uid), isMe = uid === S.uid;
+    const actions = f.isAdmin && !isMe
+      ? `<div class="h-row" style="gap:6px">${isAdm ? `<button class="btn small mini" data-act="unmake-admin" data-id="${uid}">Remove admin</button>` : `<button class="btn small mini" data-act="make-admin" data-id="${uid}">Make admin</button>`}
+         <button class="btn small mini danger" data-act="remove-member" data-id="${uid}">Remove</button></div>`
+      : '';
+    return `<div class="prow"><span class="grow"><b>${esc(memberName(fid, uid, m))}${isMe ? ' (you)' : ''} ${isAdm ? '<span class="tag">ADMIN</span>' : ''}</b>
+      <span class="s">Joined ${esc(m.joinedAt ? dayLabel(dayKey(m.joinedAt)) : '')}</span></span>${actions}</div>`;
+  }).join('');
   $app.innerHTML = `<div class="screen">
-    <div class="top" style="align-items:flex-end"><div><div class="eyebrow">${esc(S.doc.name || '')}</div><h1>People</h1></div>
-      ${people.length ? `<button class="btn ${showForm ? '' : 'primary'} pill" data-act="toggle-person-form" style="min-height:44px;font-size:14px">${showForm ? 'Close' : ICON.plus + 'Add person'}</button>` : ''}</div>
+    <div class="top" style="align-items:flex-end"><div><div class="eyebrow">${esc(f.name)}</div><h1>People</h1></div>
+      ${people.length ? `<button class="btn ${showForm ? '' : 'primary'} pill" data-act="toggle-person-form" style="min-height:40px;font-size:12px">${showForm ? 'Close' : ICON.plus + 'Add person'}</button>` : ''}</div>
+    ${multi() ? `<div class="chips" style="padding-top:0">${fams.map((x) => `<button class="chip" data-act="people-fam" data-id="${x.fid}" aria-pressed="${x.fid === fid}">${esc(x.name)}</button>`).join('')}</div>` : ''}
     ${showForm ? `<form class="panel stack" id="person-form" style="border:2px solid var(--accent);gap:14px" novalidate>
-      <div style="font-size:17px;font-weight:var(--heavy)">${people.length ? 'New person' : 'Add your family'}</div>
-      <div><label class="f" for="nm">Name</label><input class="input" id="nm" name="name" placeholder="e.g. Priya" autocomplete="off" required></div>
-      <div class="duo"><button class="btn primary" type="submit" name="guest" value="0" style="font-size:15px;min-height:50px">Add to family</button>
-        <button class="btn" type="submit" name="guest" value="1" style="border:2px solid var(--accent);color:var(--accent-text);min-height:50px">Add as guest</button></div>
-      <div class="muted" style="font-size:12px;font-weight:700;margin-top:-4px">A colour is picked automatically. Guests are visitors you want to track.</div>
+      <div style="font-size:15px;font-weight:var(--heavy)">${people.length ? 'New person' : 'Add your family'}${multi() ? ` · ${esc(f.name)}` : ''}</div>
+      <div><label class="f" for="nm">Name</label><input class="input" id="nm" name="name" autocomplete="off" required></div>
+      <div class="duo"><button class="btn primary" type="submit" name="guest" value="0" style="font-size:13px;min-height:42px">Add to family</button>
+        <button class="btn" type="submit" name="guest" value="1" style="border:2px solid var(--accent);color:var(--accent-text);min-height:42px">Add as guest</button></div>
+      <div class="muted" style="font-size:11px;font-weight:700;margin-top:-4px">A colour is picked automatically. Guests are visitors you want to track.</div>
     </form>` : ''}
-    ${fam.length ? `<h2 class="muted" style="font-size:16px;margin:20px 4px 10px">Family · ${fam.length}</h2><div class="plist">${fam.map(row).join('')}</div>` : ''}
-    ${guests.length ? `<h2 class="muted" style="font-size:16px;margin:20px 4px 10px">Guests · ${guests.length}</h2><div class="plist guests">${guests.map(row).join('')}</div>` : ''}
+    ${fam1.length ? `<h2 class="muted" style="font-size:14px;margin:20px 4px 10px">Family · ${fam1.length}</h2><div class="plist">${fam1.map(row).join('')}</div>` : ''}
+    ${guests.length ? `<h2 class="muted" style="font-size:14px;margin:20px 4px 10px">Guests · ${guests.length}</h2><div class="plist guests">${guests.map(row).join('')}</div>` : ''}
     ${fromAdd && people.length ? `<a class="btn block" href="#/add" style="margin-top:16px">Back to adding the flight</a>` : ''}
+    <h2 class="muted" style="font-size:14px;margin:24px 4px 4px">Members · ${Object.keys(f.members).length}</h2>
+    <div class="muted" style="font-size:11px;margin:0 4px 10px">Phones that have joined ${esc(f.name)}.${f.isAdmin ? ' As an admin you can remove members or make them admins.' : ''}</div>
+    <div class="plist">${memberRows || '<div class="prow"><span class="s">Nobody else yet.</span></div>'}</div>
+    <button class="btn block" data-act="invite" style="margin-top:12px">Invite to ${esc(f.name)}</button>
+    <div class="duo" style="margin:12px 0 24px"><a class="btn" href="#/join">Join a family</a><a class="btn" href="#/create">Create a family</a></div>
   </div>`;
   const nm = document.getElementById('nm');
   if (nm && (fromAdd || S.showPersonForm)) nm.focus();
 }
 
-async function addPerson(name, guest) {
+async function addPerson(fid, name, guest) {
   const clean = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
   if (!clean) throw new Error('Type a name first');
-  const people = peopleList();
-  const n = people.filter((p) => !!p.is_guest === !!guest).length;
+  const n = peopleOf(fid).filter((p) => !!p.is_guest === !!guest).length;
   const id = newId(6);
-  await S.store.update({ [`people.${id}`]: { name: clean, guest: !!guest, color: guest ? GUEST_COLORS[n % GUEST_COLORS.length] : PALETTE[n % PALETTE.length], createdAt: nowIso() } });
+  await S.db.update(`families/${fid}`, { [`people.${id}`]: { name: clean, guest: !!guest, color: guest ? GUEST_COLORS[n % GUEST_COLORS.length] : PALETTE[n % PALETTE.length], createdAt: nowIso() } });
   return { id, name: clean };
 }
 
 async function submitPerson(form, guest) {
   try {
-    const p = await addPerson(form.name.value, guest);
-    if (location.hash.includes('from=add')) { (S.addPicked ||= new Set()).add(p.id); toast(`${p.name} added`); return go('#/add'); }
+    const fromAdd = location.hash.includes('from=add');
+    const fid = fromAdd && S.addFam ? S.addFam : S.peopleFam;
+    const p = await addPerson(fid, form.name.value, guest);
+    if (fromAdd) { (S.addPicked ||= new Set()).add(p.id); toast(`${p.name} added`); return go('#/add'); }
     toast(`${p.name} added${guest ? ' as a guest' : ''}`);
-    if (!S.me && !guest && peopleList().filter((x) => !x.is_guest).length === 1) { S.me = p.id; ls.set('ff_me', p.id); }
-    renderPeople();
+    form.name.value = '';
   } catch (e) { toast(e.message); }
 }
 
 // ---------------- Settings ----------------
-async function renderSettings() {
+function renderSettings() {
   setNav(null);
-  const k = keys();
-  const u = usage();
+  if (!S.db) return go('#/');
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
@@ -838,135 +1233,226 @@ async function renderSettings() {
     : perm === 'granted' ? '<div style="font-weight:800;color:var(--ok-fg)">Alerts are on for this phone</div><button class="btn small block" data-act="alert-test" style="margin-top:10px">Show a test alert</button>'
     : perm === 'denied' ? '<div class="muted">Alerts are blocked. Allow notifications for this site in your browser settings.</div>'
     : '<button class="btn primary block" data-act="alerts-on">Turn on alerts</button>';
-  const link = S.mode === 'firebase' ? makeJoinLink(S.config, S.familyId, S.doc.name) : null;
+  const install = standalone ? '' : `<section class="panel"><h3>Install the app</h3>${
+    S.installPrompt ? '<button class="btn primary block" data-act="install">Install Family Flights</button>'
+    : isIOS ? '<div class="muted" style="font-size:13px">In Safari, tap Share → <b>Add to Home Screen</b>.</div>'
+    : '<div class="muted" style="font-size:13px">Open your browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.</div>'}
+    <div class="muted" style="font-size:11px;margin-top:8px">It opens full screen like a normal app, and alerts work better.</div></section>`;
+  const famRows = famList().map((f) => {
+    const code = S.codes[f.fid];
+    return `<div class="fam-row">
+      <div class="h-row" style="justify-content:space-between"><div><b>${esc(f.name)}</b> ${f.isAdmin ? '<span class="tag">ADMIN</span>' : ''}
+        <div class="muted" style="font-size:11px">${Object.keys(f.members).length} member${Object.keys(f.members).length === 1 ? '' : 's'} · ${peopleOf(f.fid).length} people</div></div></div>
+      ${f.isAdmin ? `<div class="code-row"><span class="muted" style="font-size:12px;font-weight:700">Family code</span>
+          <span class="mono code-val">${code ? esc(code) : '••••'}</span>
+          <button class="btn small mini" data-act="${code ? 'hide-code' : 'show-code'}" data-id="${f.fid}">${code ? 'Hide' : 'Show'}</button>
+          <button class="btn small mini" data-act="change-code" data-id="${f.fid}">Change</button></div>` : ''}
+      <div class="h-row" style="gap:8px;margin-top:10px">
+        <button class="btn small mini" data-act="invite" data-id="${f.fid}">Invite</button>
+        <button class="btn small mini" data-act="leave-family" data-id="${f.fid}">Leave</button>
+        ${f.isAdmin ? `<button class="btn small mini danger" data-act="delete-family" data-id="${f.fid}">Delete family</button>` : ''}
+      </div></div>`;
+  }).join('');
+  const m = monthKey();
+  const usedRow = (i) => (((S.usage || {})[m] || {})['k' + i] || 0);
+  const ex = ((S.config && S.config.exhausted) || {})[m] || {};
+  const keys = (S.config && S.config.keys) || [];
+  const dev = S.devUnlocked
+    ? `<form class="panel stack" id="keys-form" style="gap:12px" novalidate><h3 style="margin:0">Developer options</h3>
+        <div class="muted" style="font-size:11px;margin-top:-6px">Aviationstack keys, tried in order. If one is used up or stops working, the next is used. Shared by every family.</div>
+        ${[0, 1, 2].map((i) => `<div><label class="f" for="key${i}">${i === 0 ? 'Main key' : 'Backup key ' + i}</label>
+          <input class="input" id="key${i}" name="key${i}" value="${esc((keys[i] && keys[i].key) || '')}" autocomplete="off" spellcheck="false" style="font-size:13px">
+          ${keys[i] && keys[i].key ? `<div class="muted" style="font-size:11px;margin-top:4px">${usedRow(i)} of ${AVS_CAP} used this month${ex[i] ? ' · <b style="color:var(--bad-fg)">used up / not working, skipped until next month</b>' : ''}</div>` : ''}</div>`).join('')}
+        <button class="btn primary block" type="submit">Save keys</button>
+        ${Object.keys(ex).length ? '<button type="button" class="btn small block" data-act="reset-keys">Try skipped keys again</button>' : ''}
+        <details><summary class="muted" style="font-weight:800;cursor:pointer">Firestore rules (for setup)</summary>
+          <pre class="mono" style="white-space:pre-wrap;font-size:10px">${esc(FIRESTORE_RULES)}</pre><button type="button" class="btn small" data-act="copy-rules">Copy rules</button></details>
+        <button type="button" class="btn small block" data-act="dev-lock">Lock developer options</button>
+      </form>`
+    : `<form class="panel" id="dev-form" novalidate><h3>Developer options</h3>
+        <div class="h-row"><input class="input grow" name="pw" type="password" inputmode="numeric" placeholder="Password" autocomplete="off"><button class="btn" type="submit">Open</button></div></form>`;
   $app.innerHTML = `<div class="screen">
     <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>Settings</h1></div>
-    ${link ? `<section class="panel"><h3>Share with the family</h3>
-      <div class="muted" style="font-size:13px;margin:-6px 0 10px">Anyone who opens this link joins and sees every flight. Share it only with family.</div>
-      <div class="duo"><button class="btn primary" data-act="share" style="font-size:15px;min-height:48px">Share link</button><button class="btn" data-act="copy-link">Copy link</button></div></section>`
-      : S.mode === 'local' ? `<section class="panel"><h3>Share with the family</h3><div class="muted" style="font-size:13px">This app is set to <b>this phone only</b>. To share with the family, set up a free Firebase family space (see the guide), then choose <b>Start over</b> below.</div></section>` : ''}
     <section class="panel"><h3>Look</h3><div class="seg">
       <button data-act="set-theme" data-theme="warm" aria-pressed="${S.theme === 'warm'}">Warm</button>
       <button data-act="set-theme" data-theme="dark" aria-pressed="${S.theme === 'dark'}">Dark flight board</button></div></section>
+    ${install}
     <section class="panel"><h3>Alerts</h3>${alerts}
-      <div class="muted" style="font-size:12px;margin-top:8px">Alerts arrive while the app is open or in the background on at least one family phone.</div></section>
-    <section class="panel"><h3>Who uses this phone?</h3>
-      <div class="muted" style="font-size:13px;margin:-6px 0 10px">Pre-selects you when adding flights.</div>
-      <div class="people-pick">${peopleList().filter((p) => !p.is_guest).map((p) => `<button class="pick" data-act="set-me" data-id="${p.id}" aria-pressed="${S.me === p.id}">${avatar(p)}${esc(p.name)}</button>`).join('') || '<span class="muted">Add people first.</span>'}</div></section>
-    ${S.mode !== 'demo' ? `<form class="panel stack" id="keys-form" style="gap:14px" novalidate><h3 style="margin:0">Flight data keys</h3>
-      <div class="muted" style="font-size:13px;margin-top:-8px">Free, no card. Saved for the whole family.</div>
-      <div><label class="f" for="k2">Aviationstack key <span class="muted">(needed)</span></label><input class="input" id="k2" name="aviationstack" value="${esc(k.aviationstack || '')}" autocomplete="off" spellcheck="false" placeholder="Paste from aviationstack.com dashboard" style="font-size:14px">
-        <div class="muted" style="font-size:12px;margin-top:4px">${u.avs || 0} of ${AVS_MONTHLY_CAP} lookups used this month · live positions are free and unlimited</div></div>
-      <div><label class="f" for="k1">AirLabs key <span class="muted">(optional, if you have one)</span></label><input class="input" id="k1" name="airlabs" value="${esc(k.airlabs || '')}" autocomplete="off" spellcheck="false" placeholder="Leave empty if you don't have one" style="font-size:14px">
-        ${k.airlabs ? `<div class="muted" style="font-size:12px;margin-top:4px">${u.airlabs || 0} of ${AIRLABS_MONTHLY_CAP} lookups used this month</div>` : ''}</div>
-      <details><summary class="muted" style="font-weight:800;cursor:pointer">Advanced: proxy address</summary>
-        <input class="input" name="proxy" value="${esc(k.proxy || '')}" placeholder="Only if the guide tells you to" style="font-size:14px;margin-top:8px"></details>
-      <button class="btn primary block" type="submit">Save keys</button></form>` : ''}
-    <button class="btn block danger" data-act="leave" style="margin:16px 0 24px">${S.mode === 'firebase' ? 'Leave this family on this phone' : 'Start over'}</button>
+      <div class="muted" style="font-size:11px;margin-top:8px">Alerts arrive while the app is open or in the background on this phone.</div></section>
+    ${famList().length ? `<section class="panel"><h3>Your families</h3>${famRows}</section>` : ''}
+    <div class="duo" style="margin-top:12px"><a class="btn" href="#/join">Join a family</a><a class="btn" href="#/create">Create a family</a></div>
+    ${S.mode === 'demo' ? `<section class="panel"><h3>Demo</h3><div class="muted" style="font-size:12px">You're trying the demo with sample data. Nothing here is shared.</div>
+      <button class="btn block danger" data-act="end-demo" style="margin-top:10px">Leave the demo</button></section>` : ''}
+    ${dev}
+    <div style="height:24px"></div>
   </div>`;
 }
 
-// ---------------- First-time setup ----------------
-const RULES = `rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /families/{familyId} {
-      allow get, create, update: if familyId.size() >= 20;
-      allow list, delete: if false;
-    }
-  }
-}`;
+// ---------------- Welcome, create, join ----------------
+const CONFIG_OK = () => !!(window.FF_CONFIG && window.FF_CONFIG.firebase && window.FF_CONFIG.firebase.apiKey);
 
-function renderWelcome(path) {
+function renderWelcome() {
   setNav(null);
-  if (path === '/setup') {
-    $app.innerHTML = `<div class="screen">
-      <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>Family space</h1></div>
-      <form class="stack" id="setup-form" novalidate>
-        <div class="muted" style="font-weight:700">A free Firebase project keeps everyone's flights in sync. It takes about 5 minutes; the guide has screenshots-free steps.</div>
-        <div><label class="f" for="fam">Family name</label><input class="input" id="fam" name="name" placeholder="e.g. Sharma Family" required></div>
-        <div><label class="f" for="cfg">Firebase web app config</label>
-          <textarea class="input" id="cfg" name="config" rows="7" style="padding:12px;font-size:13px;font-family:var(--mono)" placeholder="Paste the firebaseConfig = { apiKey: ... } block"></textarea></div>
-        <details class="panel" style="margin:0"><summary style="font-weight:800;cursor:pointer">Firestore rules to paste (Firestore → Rules)</summary>
-          <pre style="white-space:pre-wrap;font-size:12px;font-family:var(--mono)">${esc(RULES)}</pre><button type="button" class="btn small" data-act="copy-rules">Copy rules</button></details>
-        <button class="btn primary block" type="submit">Create family space</button>
-      </form></div>`;
-    return;
-  }
   $app.innerHTML = `<div class="center">
-    <div style="text-align:center"><h1 style="font-size:34px">Family Flights</h1>
+    <div style="text-align:center"><h1 style="font-size:30px">Family Flights</h1>
       <p class="muted" style="font-weight:700">Track everyone's flights in one place.</p></div>
-    <a class="btn primary block" href="#/setup">Set up for my family</a>
-    <button class="btn block" data-act="start-local">Use on this phone only</button>
+    ${CONFIG_OK() ? `<a class="btn primary block" href="#/create" data-act="go-live">Create a family</a>
+    <a class="btn block" href="#/join" data-act="go-live">Join a family</a>` : `<div class="warn-banner">This copy of the app isn't connected to a database yet. The app owner needs to fill in <b>config.js</b> (see the setup guide).</div>`}
     <button class="btn block" data-act="start-demo">Try the demo</button>
-    <p class="muted" style="text-align:center;font-size:13px">Already set up? Open the family link someone shared with you.</p>
   </div>`;
+}
+
+function renderCreate() {
+  setNav(null);
+  if (!S.db) return connectLive().then(() => route()).catch((e) => toast(e.message, 6000));
+  $app.innerHTML = `<div class="screen">
+    <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>Create a family</h1></div>
+    <form class="stack" id="create-form" novalidate>
+      <div><label class="f" for="cf-name">Family name</label><input class="input" id="cf-name" name="name" autocomplete="off" maxlength="40" required>
+        <div class="muted" style="font-size:11px;margin-top:4px">Must be unique. Others type this name to join.</div></div>
+      <div><label class="f" for="cf-code">4-digit family code</label><input class="input mono" id="cf-code" name="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required style="letter-spacing:.4em">
+        <div class="muted" style="font-size:11px;margin-top:4px">Needed to join. Only admins can see or change it later.</div></div>
+      <div><label class="f" for="cf-me">Your name</label><input class="input" id="cf-me" name="me" autocomplete="off" maxlength="40" required></div>
+      <button class="btn primary block" type="submit">Create family</button>
+    </form></div>`;
+}
+
+function renderJoin(prefill) {
+  setNav(null);
+  if (!S.db) return connectLive().then(() => route()).catch((e) => toast(e.message, 6000));
+  $app.innerHTML = `<div class="screen">
+    <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>Join a family</h1></div>
+    <form class="stack" id="join-form" novalidate>
+      <div><label class="f" for="jf-name">Family name</label><input class="input" id="jf-name" name="name" value="${esc(prefill)}" autocomplete="off" required></div>
+      <div><label class="f" for="jf-code">4-digit family code</label><input class="input mono" id="jf-code" name="code" inputmode="numeric" maxlength="4" autocomplete="off" required style="letter-spacing:.4em">
+        <div class="muted" style="font-size:11px;margin-top:4px">Ask the family's admin for the code.</div></div>
+      <button class="btn primary block" type="submit">Join</button>
+    </form></div>`;
+  const first = document.getElementById(prefill ? 'jf-code' : 'jf-name');
+  if (first) first.focus();
+}
+
+function renderWhoAmI(fid) {
+  setNav(null);
+  const f = fam(fid);
+  if (!f) { $app.innerHTML = '<div class="center"><p class="muted">Loading…</p></div>'; return; }
+  const taken = new Set(Object.entries(f.members).filter(([uid]) => uid !== S.uid).map(([, m]) => m.personId));
+  const people = peopleOf(fid).filter((p) => !p.is_guest && !taken.has(p.id));
+  $app.innerHTML = `<div class="screen"><div class="center" style="min-height:70vh">
+    <div><div class="eyebrow">${esc(f.name)}</div><h1>Who are you?</h1><p class="muted" style="font-weight:700">So your flights and name show up right.</p></div>
+    ${people.length ? `<div class="people-pick">${people.map((p) => `<button class="pick" data-act="i-am" data-fid="${fid}" data-id="${p.id}">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>` : ''}
+    <form class="stack" id="iam-form" data-fid="${fid}" novalidate style="gap:10px">
+      <label class="f" for="iam-name">${people.length ? "Not listed? Add yourself" : 'Your name'}</label>
+      <div class="h-row"><input class="input grow" id="iam-name" name="name" autocomplete="off" maxlength="40"><button class="btn primary" type="submit">Add me</button></div>
+    </form>
+    <a class="btn" href="#/" style="border:0;background:transparent">Skip for now</a></div></div>`;
 }
 
 async function createFamily(form) {
-  const config = parseFirebaseConfig(form.config.value);
-  if (!config) return toast("That doesn't look like a Firebase config. Copy the whole firebaseConfig block.", 6000);
-  const name = form.name.value.trim() || 'Our Family';
-  const familyId = newId(24);
+  const name = form.name.value.trim().replace(/\s+/g, ' ');
+  const code = form.code.value.trim();
+  const me = form.me.value.trim().replace(/\s+/g, ' ');
+  if (name.length < 3 || !slugify(name)) return toast('Family name needs at least 3 letters or numbers');
+  if (!/^\d{4}$/.test(code)) return toast('The code must be exactly 4 digits');
+  if (!me) return toast('Type your name');
   const btn = form.querySelector('button[type=submit]');
   btn.disabled = true; btn.textContent = 'Creating…';
   try {
-    const store = new FirebaseStore(config, familyId);
-    await store.init();
-    await Promise.race([store.create({ name, createdAt: nowIso(), people: {}, flights: {}, keys: {}, usage: {} }), new Promise((_, rej) => setTimeout(() => rej(new Error('Firebase did not answer. Check Firestore is created and the rules are published.')), 15000))]);
-    ls.set('ff_family', JSON.stringify({ mode: 'firebase', config, familyId }));
-    await connect();
-    toast('Family space ready. Share the link from Settings.', 6000);
+    if (await S.db.findFamily(name)) throw new AppError('name-taken', `The name "${name}" is already taken. Try another.`);
+    const pid = newId(6);
+    const fid = await S.db.createFamily({ name, code, people: { [pid]: { name: me, guest: false, color: PALETTE[0], createdAt: nowIso() } } });
+    setMyFamilyIds([...myFamilyIds(), fid]);
+    S.current = fid; ls.set('ff_current', fid); S.peopleFam = fid; S.showPersonForm = true;
+    watchFamily(fid);
+    toast(`${name} created. Share the name and code with your family.`, 6000);
     go('#/people');
   } catch (e) {
-    toast(e.message, 8000);
-    btn.disabled = false; btn.textContent = 'Create family space';
+    toast(e.message, 6000);
+    btn.disabled = false; btn.textContent = 'Create family';
   }
 }
 
-function seedDemo() {
-  const now = nowIso(), t = todayKey();
-  const p = (name, color, guest = false) => ({ name, color, guest, createdAt: now });
-  return {
-    name: 'Sharma Family', createdAt: now, keys: {}, usage: {},
-    people: { priya: p('Priya', PALETTE[0]), rahul: p('Rahul', PALETTE[1]), meera: p('Meera', PALETTE[2]), arjun: p('Arjun', PALETTE[3]), ravi: p('Ravi Uncle', GUEST_COLORS[0], true) },
-    flights: {
-      f1: { ident: '6E2134', date: t, people: ['priya', 'arjun'], seats: { priya: '12A', arjun: '12B' }, createdAt: now, events: [{ kind: 'added', text: 'Added by Priya from a boarding pass', at: now }] },
-      f2: { ident: 'EK507', date: t, people: ['rahul'], createdAt: now, events: [] },
-      f3: { ident: 'AI865', date: addDays(t, 1), people: ['meera'], createdAt: now, events: [] },
-      f4: { ident: 'SQ422', date: addDays(t, 5), people: ['ravi'], from: 'SIN', to: 'BOM', createdAt: now, events: [] },
-    },
-  };
+async function joinFamily(form) {
+  const name = form.name.value.trim();
+  const code = form.code.value.trim();
+  if (!name) return toast("Type the family's name");
+  if (!/^\d{4}$/.test(code)) return toast('The code is 4 digits');
+  // Slow down guessing: after 5 wrong codes, wait 30 s, doubling each time (kept on this phone).
+  const tries = ls.json('ff_join_tries', { n: 0, until: 0 });
+  if (Date.now() < tries.until) return toast(`Too many wrong codes. Try again in ${Math.ceil((tries.until - Date.now()) / 1000)} s.`, 4000);
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true; btn.textContent = 'Joining…';
+  try {
+    const found = await S.db.findFamily(name);
+    if (!found) throw new AppError('not-found', `No family called "${name}". Check the spelling.`);
+    if (myFamilyIds().includes(found.familyId) && S.fams[found.familyId] && S.fams[found.familyId].doc) { toast(`You're already in ${found.name}`); return go('#/'); }
+    await S.db.joinFamily(found.familyId, code);
+    ls.set('ff_join_tries', null);
+    setMyFamilyIds([...myFamilyIds(), found.familyId]);
+    S.current = found.familyId; ls.set('ff_current', found.familyId); S.peopleFam = found.familyId;
+    watchFamily(found.familyId);
+    toast(`Welcome to ${found.name}`);
+    go(`#/whoami/${found.familyId}`);
+  } catch (e) {
+    if (e.code === 'wrong-code') {
+      const n = tries.n + 1;
+      ls.set('ff_join_tries', JSON.stringify({ n, until: n >= 5 ? Date.now() + 30000 * 2 ** (n - 5) : 0 }));
+    }
+    toast(e.message, 5000);
+    btn.disabled = false; btn.textContent = 'Join';
+  }
 }
 
-// ---------------- Who am I ----------------
-function renderWhoAmI() {
-  setNav(null);
-  const fam = peopleList().filter((p) => !p.is_guest);
-  if (!fam.length) return go('#/');
-  $app.innerHTML = `<div class="center">
-    <div><h1>Who are you?</h1><p class="muted" style="font-weight:700">So the app can pre-select you when you add a flight.</p></div>
-    <div class="people-pick">${fam.map((p) => `<button class="pick" data-act="set-me" data-id="${p.id}" data-next="1">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>
-    <a class="btn" href="#/">Skip</a></div>`;
+async function leaveFamily(fid) {
+  const f = fam(fid);
+  const others = Object.keys(f.members).filter((u) => u !== S.uid);
+  const otherAdmins = (f.doc.admins || []).filter((u) => u !== S.uid);
+  if (f.isAdmin && !otherAdmins.length && others.length) return toast('Make someone else an admin first (People → Members), then leave.', 6000);
+  if (!others.length) {
+    if (!confirm(`You're the only member of ${f.name}. Leaving will delete the family and all its flights. Continue?`)) return;
+    return deleteFamily(fid, true);
+  }
+  if (!confirm(`Leave ${f.name}? You can rejoin later with the name and code.`)) return;
+  if (f.isAdmin) await S.db.update(`families/${fid}`, { admins: otherAdmins });
+  await S.db.removeMember(fid, S.uid);
+  stopFamily(fid);
+  setMyFamilyIds(myFamilyIds().filter((x) => x !== fid));
+  if (S.current === fid) { S.current = 'all'; ls.set('ff_current', 'all'); }
+  toast(`You left ${f.name}`);
+  go('#/');
 }
 
-function renderMissing() {
-  setNav(null);
-  $app.innerHTML = `<div class="center"><h1>Family not found</h1>
-    <p class="muted">This family space is empty or was removed. Ask for a fresh family link.</p>
-    <button class="btn" data-act="leave">Start over</button></div>`;
+async function deleteFamily(fid, skipConfirm) {
+  const f = fam(fid);
+  if (!skipConfirm && !confirm(`Delete ${f.name} for everyone? All its people and flights will be removed. This can't be undone.`)) return;
+  await S.db.deleteFamily(fid, f.slug, Object.keys(f.members));
+  stopFamily(fid);
+  setMyFamilyIds(myFamilyIds().filter((x) => x !== fid));
+  if (S.current === fid) { S.current = 'all'; ls.set('ff_current', 'all'); }
+  toast(`${f.name} was deleted`);
+  go('#/');
+}
+
+async function invite(fid) {
+  const f = fam(fid);
+  const link = `${location.origin}${location.pathname}#/join?f=${encodeURIComponent(f.name)}`;
+  const text = `Join "${f.name}" on Family Flights to see our flights: ${link}\nAsk ${f.isAdmin ? 'me' : 'the family admin'} for the 4-digit code.`;
+  if (navigator.share) return navigator.share({ title: 'Family Flights', text }).catch(() => {});
+  await navigator.clipboard.writeText(text);
+  toast('Invite copied. Paste it in WhatsApp.');
 }
 
 function setTheme(t) {
   S.theme = t;
   document.documentElement.dataset.theme = t;
   ls.set('ff_theme', t);
-  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#0B0E13' : '#FFF7EE';
+  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#05070D' : '#FFF7EE';
   route();
 }
 
 // ---------------- events ----------------
 document.addEventListener('click', async (e) => {
+  if (S.menuOpen && !e.target.closest('.fam-switch')) { S.menuOpen = false; route(); }
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id;
@@ -974,12 +1460,17 @@ document.addEventListener('click', async (e) => {
   e.preventDefault();
   try {
     switch (act) {
+      case 'toggle-menu': S.menuOpen = !S.menuOpen; return route();
+      case 'pick-family': S.current = id; ls.set('ff_current', id); S.menuOpen = false; S.filter = 'all'; return route();
       case 'filter':
-        S.filter = id; sessionStorage.setItem('ff_filter', S.filter);
-        if (location.hash.includes('?')) history.replaceState(null, '', '#/');
+        S.filter = S.filter === id && id !== 'all' ? 'all' : id;
+        if (location.hash.includes('?')) history.replaceState(history.state, '', '#/');
         return renderHome();
       case 'theme': return setTheme(S.theme === 'dark' ? 'warm' : 'dark');
       case 'set-theme': return setTheme(el.dataset.theme);
+      case 'add-fam': S.addIdent = document.getElementById('fn')?.value; S.addDate = document.getElementById('dt')?.value; S.addFam = id; S.addPicked = null; return renderAdd();
+      case 'scan-fam': { S.addFam = id; const m = matchPerson(S.scan.pass, peopleOf(id)); S.scan.personId = m ? m.id : null; S.scan.others = new Set(); return renderConfirm(); }
+      case 'people-fam': S.peopleFam = id; S.showPersonForm = false; return renderPeople();
       case 'pick': {
         S.addPicked.has(id) ? S.addPicked.delete(id) : S.addPicked.add(id);
         el.setAttribute('aria-pressed', S.addPicked.has(id));
@@ -990,72 +1481,98 @@ document.addEventListener('click', async (e) => {
       case 'match': S.scan.personId = id; S.scan.others.delete(id); return renderConfirm();
       case 'unmatch': S.scan.personId = null; return renderConfirm();
       case 'other': S.scan.others.has(id) ? S.scan.others.delete(id) : S.scan.others.add(id); return renderConfirm();
-      case 'new-from-pass': { const p = await addPerson(S.scan.pass.firstName || S.scan.pass.fullName, el.dataset.guest === '1'); S.scan.personId = p.id; return renderConfirm(); }
+      case 'new-from-pass': { const p = await addPerson(S.addFam, S.scan.pass.firstName || S.scan.pass.fullName, el.dataset.guest === '1'); S.scan.personId = p.id; return renderConfirm(); }
       case 'confirm-add': return confirmAdd(el.dataset.again === '1');
       case 'toggle-person-form': S.showPersonForm = !S.showPersonForm; return renderPeople();
       case 'remove-person': {
-        const p = person(id);
+        const fid = S.peopleFam;
+        const p = personOf(fid, id);
         if (!p || !confirm(`Remove ${p.name}? Their flights stay for anyone else on them.`)) return;
+        const f = fam(fid);
         const ch = { [`people.${id}`]: DELETE };
-        for (const [fid, f] of Object.entries(S.doc.flights || {})) if ((f.people || []).includes(id)) ch[`flights.${fid}.people`] = f.people.filter((x) => x !== id);
-        await S.store.update(ch);
+        for (const [flid, fl] of Object.entries(f.doc.flights || {})) if ((fl.people || []).includes(id)) ch[`flights.${flid}.people`] = fl.people.filter((x) => x !== id);
+        await S.db.update(`families/${fid}`, ch);
         return;
       }
+      case 'make-admin': { const f = fam(S.peopleFam); await S.db.update(`families/${f.fid}`, { admins: [...new Set([...(f.doc.admins || []), id])] }); return toast('Made admin'); }
+      case 'unmake-admin': { const f = fam(S.peopleFam); await S.db.update(`families/${f.fid}`, { admins: (f.doc.admins || []).filter((u) => u !== id) }); return toast('No longer an admin'); }
+      case 'remove-member': {
+        const f = fam(S.peopleFam);
+        const name = memberName(f.fid, id, f.members[id]);
+        if (!confirm(`Remove ${name} from ${f.name}? Their phone will lose access straight away.`)) return;
+        if ((f.doc.admins || []).includes(id)) await S.db.update(`families/${f.fid}`, { admins: f.doc.admins.filter((u) => u !== id) });
+        await S.db.removeMember(f.fid, id);
+        return toast(`${name} removed. If they know the code, change it in Settings so they can't rejoin.`, 7000);
+      }
+      case 'invite': return invite(id || S.peopleFam);
       case 'edit-travellers': S.editTravellers = true; return route();
       case 'tt': {
-        const fid = location.hash.split('/')[2];
-        const cur = new Set(S.doc.flights[fid].people || []);
+        const [, , fid, flid] = location.hash.split('?')[0].split('/');
+        const cur = new Set(fam(fid).doc.flights[flid].people || []);
         cur.has(id) ? cur.delete(id) : cur.add(id);
         if (!cur.size) return toast('A flight needs at least one traveller');
-        await S.store.update({ [`flights.${fid}.people`]: [...cur] });
+        await S.db.update(`families/${fid}`, { [`flights.${flid}.people`]: [...cur] });
         return;
       }
       case 'edit-done': S.editTravellers = false; return route();
-      case 'refresh': {
-        const f = S.doc.flights[id];
-        if (f.fetchedAt && Date.now() - Date.parse(f.fetchedAt) < 5 * 60000 && S.mode !== 'demo') return toast('Checked less than 5 minutes ago');
-        el.disabled = true; el.textContent = 'Checking…';
-        await lookupFlight(id, { force: true });
-        return toast('Up to date');
+      case 'refresh':
+      case 'refresh-card': {
+        if (el.disabled) return;
+        el.disabled = true; el.classList.add('spinning');
+        try { toast(await refreshOne(id), 4500); } finally { el.disabled = false; el.classList.remove('spinning'); }
+        return;
       }
       case 'remove-flight': {
-        if (!confirm(`Remove ${pretty(S.doc.flights[id].ident)} for everyone?`)) return;
+        const fid = el.dataset.fid;
+        const fl = fam(fid).doc.flights[id];
+        if (!confirm(`Remove ${pretty(fl.ident)} for everyone in ${fam(fid).name}?`)) return;
         go('#/');
-        await S.store.update({ [`flights.${id}`]: DELETE });
+        await S.db.update(`families/${fid}`, { [`flights.${id}`]: DELETE });
         return toast('Flight removed');
       }
-      case 'set-me':
-        S.me = id; ls.set('ff_me', id);
-        if (el.dataset.next) return go('#/');
+      case 'i-am': {
+        await S.db.setMember(el.dataset.fid, S.uid, { personId: id });
+        return go('#/');
+      }
+      case 'show-code': S.codes[id] = await S.db.getCode(id); return renderSettings();
+      case 'hide-code': delete S.codes[id]; return renderSettings();
+      case 'change-code': {
+        const code = prompt(`New 4-digit code for ${fam(id).name}:`);
+        if (code === null) return;
+        if (!/^\d{4}$/.test(code.trim())) return toast('The code must be exactly 4 digits');
+        await S.db.setCode(id, code.trim());
+        S.codes[id] = code.trim();
+        toast('Code changed. Existing members stay in.');
         return renderSettings();
+      }
+      case 'leave-family': return leaveFamily(id);
+      case 'delete-family': return deleteFamily(id);
+      case 'why-match':
+        S.whyMatch = !S.whyMatch; return route();
+      case 'install': {
+        const pr = S.installPrompt; if (!pr) return;
+        S.installPrompt = null; pr.prompt();
+        const r = await pr.userChoice.catch(() => ({}));
+        if (r.outcome === 'accepted') toast('Installed. Open it from your home screen.');
+        return route();
+      }
       case 'alerts-on': {
         const r = await Notification.requestPermission();
         toast(r === 'granted' ? 'Alerts turned on' : 'Alerts were not allowed');
         return renderSettings();
       }
       case 'alert-test': return showNotification('Family Flights', 'Alerts are working on this phone.', 'test');
-      case 'share': {
-        const link = makeJoinLink(S.config, S.familyId, S.doc.name);
-        if (navigator.share) return navigator.share({ title: 'Family Flights', text: `Track our family's flights: ${S.doc.name}`, url: link }).catch(() => {});
-        await navigator.clipboard.writeText(link); return toast('Link copied');
+      case 'copy-rules': await navigator.clipboard.writeText(FIRESTORE_RULES); return toast('Rules copied');
+      case 'dev-lock': S.devUnlocked = false; sessionStorage.removeItem('ff_dev'); return renderSettings();
+      case 'reset-keys': await S.db.update('meta/config', { [`exhausted.${monthKey()}`]: DELETE }); return toast('Skipped keys will be tried again');
+      case 'start-demo': await startDemo(); return go('#/');
+      case 'end-demo': {
+        if (!confirm('Leave the demo? Its sample data is removed from this phone.')) return;
+        localStorage.removeItem('ff_demo_db');
+        for (const k of ['ff_mode', 'ff_fams', 'ff_current', 'ff_notified', 'ff_seen']) ls.set(k, null);
+        history.replaceState({ d: 0 }, '', '#/'); location.reload();
+        return;
       }
-      case 'copy-link': await navigator.clipboard.writeText(makeJoinLink(S.config, S.familyId, S.doc.name)); return toast('Link copied');
-      case 'copy-rules': await navigator.clipboard.writeText(RULES); return toast('Rules copied');
-      case 'start-local':
-        ls.set('ff_family', JSON.stringify({ mode: 'local' }));
-        await connect();
-        if (!S.doc) await S.store.create({ name: 'Our Family', createdAt: nowIso(), people: {}, flights: {}, keys: {}, usage: {} });
-        return go('#/people');
-      case 'start-demo':
-        ls.set('ff_family', JSON.stringify({ mode: 'demo' }));
-        await connect();
-        await S.store.create(seedDemo());
-        return go('#/');
-      case 'leave':
-        if (!confirm(S.mode === 'firebase' ? 'Leave the family on this phone? The family keeps its flights; you can rejoin with the link.' : 'Start over? Flights saved on this phone will be deleted.')) return;
-        if (S.mode !== 'firebase') localStorage.removeItem(storeKey());
-        ls.set('ff_family', null); S.store = null; S.doc = undefined; S.mode = null;
-        return go('#/');
     }
   } catch (err) { console.error(err); toast(err.message || 'Something went wrong'); }
 });
@@ -1066,57 +1583,136 @@ document.addEventListener('submit', async (e) => {
   try {
     if (form.id === 'add-form') return submitAdd(form);
     if (form.id === 'person-form') return submitPerson(form, e.submitter ? e.submitter.value === '1' : false);
-    if (form.id === 'setup-form') return createFamily(form);
+    if (form.id === 'create-form') return createFamily(form);
+    if (form.id === 'join-form') return joinFamily(form);
+    if (form.id === 'iam-form') {
+      const fid = form.dataset.fid;
+      const p = await addPerson(fid, form.name.value, false);
+      await S.db.setMember(fid, S.uid, { personId: p.id });
+      return go('#/');
+    }
+    if (form.id === 'dev-form') {
+      if ((await sha256(form.pw.value.trim())) === DEV_HASH) { S.devUnlocked = true; sessionStorage.setItem('ff_dev', '1'); return renderSettings(); }
+      form.pw.value = '';
+      return toast('Wrong password');
+    }
     if (form.id === 'keys-form') {
-      await S.store.update({ 'keys.airlabs': form.airlabs.value.trim(), 'keys.aviationstack': form.aviationstack.value.trim(), 'keys.proxy': form.proxy.value.trim() });
-      toast('Keys saved for the whole family');
-      for (const [id, f] of Object.entries(S.doc.flights || {})) if (!f.data) await S.store.update({ [`flights.${id}.fetchedAt`]: DELETE, [`flights.${id}.note`]: DELETE });
+      const keys = [0, 1, 2].map((i) => ({ key: form['key' + i].value.trim() })).filter((k) => k.key);
+      await S.db.ensure('meta/config', { keys });
+      await S.db.update('meta/config', { [`exhausted.${monthKey()}`]: DELETE }).catch(() => {});
+      toast('Keys saved for every family');
+      for (const key of Object.keys(trackedFlights())) { const c = S.cache[key]; if (c && !c.data) await S.db.update(`flightCache/${key}`, { fetchedAt: DELETE, note: DELETE }); }
       refreshDue();
     }
-  } catch (err) { toast(err.message); }
+  } catch (err) { console.error(err); toast(err.message || 'Something went wrong'); }
 });
 
 $file.addEventListener('change', () => onUpload($file.files[0]));
-window.addEventListener('hashchange', () => { if (!location.hash.startsWith('#/flight/')) S.editTravellers = false; if (location.hash.startsWith('#join=')) return join(); route(); });
-// Every minute: fetch what's due, and refresh the 'lands in X min' text on the home screen.
-setInterval(() => { refreshDue(); const p = location.hash.replace(/^#/, '').split('?')[0]; if (!document.hidden && (p === '/' || p === '') && S.doc) route(); }, 60000);
+// A plain link was followed: give the new entry its depth.
+window.addEventListener('hashchange', () => {
+  if (!history.state) history.replaceState({ d: (S.lastDepth || 0) + 1 }, '', location.hash);
+  S.lastDepth = depth();
+  if (S.after) return; // popstate below handles "go home"
+  if (S.homeAt && Date.now() - S.homeAt < 800) { S.homeAt = 0; return; } // already shown by popstate
+  onNav();
+});
+window.addEventListener('popstate', () => {
+  if (history.state) S.lastDepth = depth();
+  if (!S.after) return;
+  const target = S.after; S.after = null;
+  // The first screen might not be home (e.g. opened from an alert): turn it into home.
+  if (location.hash !== target) history.replaceState({ d: 0 }, '', target);
+  S.lastDepth = 0; S.homeAt = Date.now();
+  if (S.thenPush) { history.pushState({ d: 1 }, '', S.thenPush); S.thenPush = null; S.lastDepth = 1; }
+  onNav();
+});
+// Links: "Back" arrows step back; links to home go back to the first screen.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#"]');
+  if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey) return;
+  const href = a.getAttribute('href');
+  if ((a.getAttribute('aria-label') || '').startsWith('Back')) { e.preventDefault(); goBack(href); return; }
+  if (href === '#/' || href === '#') { e.preventDefault(); if (location.hash === '#/') route(); else goHome(); }
+}, true);
+// Every minute: fetch what's due, and refresh the "lands in" / "updated … ago" text.
+setInterval(() => { refreshDue(); const p = location.hash.replace(/^#/, '').split('?')[0]; if (!document.hidden && (p === '/' || p === '') && S.ready && !S.menuOpen) route(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDue(); });
 
 // ---------------- start ----------------
-const storeKey = () => (S.mode === 'demo' ? 'ff_demo_doc' : 'ff_local_doc');
+function startWatching() {
+  S.db.watch('meta/config', (d) => { S.config = d || {}; scheduleRender(); }, () => {});
+  S.db.watch('meta/usage', (d) => { S.usage = d || {}; }, () => {});
+  S.db.ensure('meta/usage', { createdAt: S.usage.createdAt || nowIso() }).catch(() => {});
+  for (const fid of myFamilyIds()) watchFamily(fid);
+  S.ready = true;
+}
 
-async function connect() {
-  let saved = null;
-  try { saved = JSON.parse(ls.get('ff_family') || 'null'); } catch { /* ignore */ }
-  if (!saved) { S.store = null; return; }
-  S.mode = saved.mode;
-  S.doc = undefined;
-  if (saved.mode === 'firebase') {
-    S.config = saved.config; S.familyId = saved.familyId;
-    S.store = new FirebaseStore(saved.config, saved.familyId);
-    await S.store.init();
-    S.store.subscribe(onData, (err) => { $app.innerHTML = `<div class="center"><h1>Can't open the family</h1><p class="muted">${esc(err.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div>`; });
-  } else {
-    S.familyId = saved.mode;
-    S.store = new LocalStore(storeKey());
-    await S.store.init();
-    S.store.subscribe(onData);
+async function connectLive() {
+  if (S.db && S.mode === 'live') return;
+  if (!CONFIG_OK()) throw new Error("This app isn't connected to a database yet (config.js).");
+  $app.innerHTML = '<div class="center"><p class="muted">Connecting…</p></div>';
+  S.mode = 'live'; ls.set('ff_mode', 'live');
+  S.db = new FirebaseDB(window.FF_CONFIG.firebase);
+  S.uid = await S.db.init();
+  startWatching();
+}
+
+async function startDemo() {
+  S.mode = 'demo'; ls.set('ff_mode', 'demo');
+  S.db = new LocalDB('ff_demo_db');
+  S.uid = await S.db.init();
+  if (!myFamilyIds().length) await seedDemo();
+  startWatching();
+}
+
+async function seedDemo() {
+  const now = nowIso(), t = todayKey();
+  const p = (name, color, guest = false) => ({ name, color, guest, createdAt: now });
+  const a = await S.db.createFamily({ name: 'Sharma Family', code: '1234', people: { priya: p('Priya', PALETTE[0]) } });
+  await S.db.update(`families/${a}`, {
+    'people.rahul': p('Rahul', PALETTE[1]), 'people.meera': p('Meera', PALETTE[2]), 'people.arjun': p('Arjun', PALETTE[3]), 'people.ravi': p('Ravi Uncle', GUEST_COLORS[0], true),
+    'flights.f1': { ident: '6E2134', date: t, people: ['priya', 'arjun'], seats: { priya: '12A', arjun: '12B' }, createdAt: now, events: [{ kind: 'added', text: 'Added by Priya from a boarding pass', at: now }] },
+    'flights.f2': { ident: 'EK507', date: t, people: ['rahul'], createdAt: now, events: [{ kind: 'added', text: 'Added by Priya', at: now }] },
+    'flights.f3': { ident: 'AI865', date: addDays(t, 1), people: ['meera'], createdAt: now, events: [] },
+    'flights.f4': { ident: 'SQ422', date: addDays(t, 5), people: ['ravi'], from: 'SIN', to: 'BOM', createdAt: now, events: [] },
+    'flights.f5': { ident: 'UK955', date: addDays(t, -6), people: ['meera', 'rahul'], createdAt: now, events: [] },
+  });
+  S.db.seedMember(a, 'demo-rahul', { joinedAt: now, personId: 'rahul' });
+  S.db.seedMember(a, 'demo-meera', { joinedAt: now, personId: 'meera' });
+  // A second family that shares one flight with the first.
+  const b = await S.db.createFamily({ name: 'Kapoor Family', code: '5678', people: { neha: p('Neha', PALETTE[4]) } });
+  await S.db.update(`families/${b}`, {
+    'people.vikram': p('Vikram', PALETTE[5]),
+    'flights.g1': { ident: '6E2134', date: t, people: ['neha'], createdAt: now, events: [] },
+    'flights.g2': { ident: 'QP1402', date: addDays(t, 3), people: ['vikram'], createdAt: now, events: [] },
+    'flights.g3': { ident: '6E5321', date: addDays(t, -12), people: ['neha'], createdAt: now, events: [] },
+  });
+  S.db.data.docs[`families/${b}`].admins = ['demo-neha'];
+  S.db.seedMember(b, 'demo-neha', { joinedAt: now, personId: 'neha' });
+  S.db.seedMember(b, S.uid, { joinedAt: now, personId: 'vikram' });
+  // Pretend EK 507 changed gate and time a little while ago.
+  const before = new Date(Date.now() - 20 * 60000).toISOString();
+  await S.db.ensure(`flightCache/EK507_${t}`, { ident: 'EK507', date: t, changes: { gate_out: { from: '14', to: String(10 + ([...'EK507'].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 30)), at: before } } });
+  // Earlier flights already have their (landed) times.
+  for (const [ident, date] of [['UK955', addDays(t, -6)], ['6E5321', addDays(t, -12)]]) {
+    const r = demo(ident, date, S.airports, t);
+    await S.db.ensure(`flightCache/${ident}_${date}`, { ident, date, data: r.data, fetchedAt: now });
   }
+  setMyFamilyIds([a, b]);
 }
 
-async function join() {
-  const j = readJoinLink(location.hash);
-  history.replaceState(null, '', location.pathname + '#/');
-  if (!j) return toast("That family link isn't complete. Ask for it again.");
-  ls.set('ff_family', JSON.stringify({ mode: 'firebase', config: j.config, familyId: j.familyId }));
-  await connect();
-  toast(`Joined ${j.name || 'the family'}`);
-  if (!S.me) setTimeout(() => peopleList().some((p) => !p.is_guest) && go('#/whoami'), 1500);
-}
+document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
+
+// Test hook (only with ?debug in the address).
+if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm };
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  document.querySelector('meta[name=theme-color]').content = S.theme === 'dark' ? '#0B0E13' : '#FFF7EE';
+  // Android/desktop Chrome: keep the install prompt so Settings can offer an Install button.
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; if (location.hash.startsWith('#/settings')) route(); });
+  document.querySelector('meta[name=theme-color]').content = S.theme === 'dark' ? '#05070D' : '#FFF7EE';
+  // The old single-family version stored its data differently; clear it.
+  for (const k of ['ff_family', 'ff_local_doc', 'ff_demo_doc', 'ff_me']) ls.set(k, null);
   try {
     S.airports = await fetch('data/airports.json').then((r) => r.json());
   } catch {
@@ -1124,12 +1720,14 @@ async function join() {
     return;
   }
   try {
-    if (location.hash.startsWith('#join=')) await join();
-    else await connect();
+    if (S.mode === 'demo') await startDemo();
+    else if (S.mode === 'live' || myFamilyIds().length || location.hash.startsWith('#/join')) { if (CONFIG_OK()) await connectLive(); }
   } catch (e) {
     $app.innerHTML = `<div class="center"><h1>Can't connect</h1><p class="muted">${esc(e.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div>`;
     return;
   }
-  if (!location.hash || location.hash === '#') history.replaceState(null, '', '#/');
+  if (!location.hash || location.hash === '#') history.replaceState({ d: 0 }, '', '#/');
+  else if (!history.state) history.replaceState({ d: 0 }, '', location.hash);
+  S.lastDepth = depth();
   route();
 })();

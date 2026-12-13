@@ -311,6 +311,25 @@ details.past .card { opacity: .85; }
 .plane-icon.est { background: var(--card) !important; color: var(--accent) !important; border: 2px dashed var(--accent); box-shadow: none !important; opacity: .9; }
 .est-label { font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); white-space: nowrap; text-shadow: 0 0 3px var(--card), 0 0 3px var(--card), 0 0 3px var(--card); }
 
+/* Location box with "Check now" */
+.live { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 9px 10px 9px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); }
+.live-info { flex: 1; min-width: 0; }
+.live-main { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 800; }
+.live-sub { margin: 2px 0 0 15px; font-size: 11px; font-weight: 600; color: var(--muted); line-height: 1.4; }
+.live .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.live.fresh .dot { background: #16A34A; box-shadow: 0 0 0 3px rgba(22, 163, 74, .18); }
+.live.stale .dot { background: #D97706; box-shadow: 0 0 0 3px rgba(217, 119, 6, .18); }
+.live.est .dot { background: transparent; border: 2px dashed var(--accent); width: 10px; height: 10px; }
+.check-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; border-radius: 999px; border: 0; cursor: pointer;
+  background: var(--accent); color: #fff; font: inherit; font-size: 12.5px; font-weight: 800; }
+.check-btn svg { width: 15px; height: 15px; }
+.check-btn:active { transform: scale(.96); }
+.check-btn:disabled { opacity: .7; }
+[data-theme="dark"] .live { background: rgba(5, 7, 13, .55); border-color: #1C2C4A; }
+[data-theme="dark"] .live.fresh .dot { background: #34D399; box-shadow: 0 0 8px rgba(52, 211, 153, .7); }
+[data-theme="dark"] .live.stale .dot { background: #FBBF24; box-shadow: 0 0 8px rgba(251, 191, 36, .6); }
+[data-theme="dark"] .check-btn { background: linear-gradient(135deg, #22D3EE, #818CF8); color: #05070D; box-shadow: 0 0 12px rgba(34, 211, 238, .35); }
+
 </style>
 <script>
   try { document.documentElement.dataset.theme = localStorage.getItem('ff_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm'); } catch (e) {}
@@ -2049,6 +2068,34 @@ function updatedLine(v) {
   return `<div class="updated">${ICON.clock}<span>${esc(t.charAt(0).toUpperCase() + t.slice(1))}</span></div>`;
 }
 
+// Location box: when the plane's location was last updated, plus a clear "Check now" button.
+// page = true on the flight page (adds the "Best match" explainer and fuller wording).
+function liveBox(v, { page = false, flight = null } = {}) {
+  const p = v.pos;
+  let state, main, sub = [];
+  if (p && p.estimated) {
+    state = 'est'; main = 'Estimated location';
+    sub.push(page ? estSeenText(v).replace(/^t/, 'T') : p.seenAt ? `Last seen by trackers at ${fmt(p.seenAt)} IST` : 'Not seen by trackers yet');
+  } else if (p && p.at) {
+    const mins = minsAgo(p.at);
+    state = mins <= 10 ? 'fresh' : 'stale';
+    main = `Location updated ${ago(p.at)}`;
+    sub.push(`at ${fmt(p.at)} IST`);
+    if (v.bestMatch) sub.push(page ? `<button class="info-link" data-act="why-match" aria-expanded="${!!S.whyMatch}">Best match <span aria-hidden="true">ⓘ</span></button>` : 'best match');
+  } else {
+    state = 'none';
+    main = v.checkedAt ? `Times checked ${ago(v.checkedAt)}` : 'Not checked yet';
+    if (v.checkedAt) sub.push(`at ${fmt(v.checkedAt)} IST`);
+    if (page && flight && flight.pos_note && v.statusKey === 'air') sub.push(esc(flight.pos_note));
+  }
+  if (page && p && v.checkedAt) sub.push(`times checked ${ago(v.checkedAt)}`);
+  return `<div class="live ${state}">
+    <div class="live-info"><div class="live-main"><span class="dot" aria-hidden="true"></span>${esc(main)}</div>
+      ${sub.length ? `<div class="live-sub">${sub.join(' · ')}</div>` : ''}</div>
+    <button class="check-btn" data-act="${page ? 'refresh' : 'refresh-card'}" data-id="${v.key}">${ICON.refresh}<span>Check now</span></button>
+  </div>${page && v.bestMatch && S.whyMatch ? whyMatchBox(flight, v) : ''}`;
+}
+
 const tagRow = (v) => (v.tags.length ? `<div class="tags">${v.tags.map((t) => `<span class="chg ${t.kind} ${t.isNew ? 'new' : ''}">${t.isNew ? '<i>NEW</i>' : ''}${esc(t.text)}</span>`).join('')}</div>` : '');
 const famTag = (v) => (isAllView() ? `<span class="fam-tag">${esc(v.famNames.join(' + '))}</span>` : '');
 
@@ -2058,8 +2105,7 @@ function todayCard(v) {
   const href = `#/flight/${v.fid}/${v.id}`;
   return `<div class="card">
     <div class="h-row"><a class="grow card-link" href="${href}"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:11px">${esc(v.airline)} ${famTag(v)}</div></a>
-      <span class="status ${v.cls}">${esc(v.label)}</span>
-      <button class="refresh-btn" data-act="refresh-card" data-id="${v.key}" aria-label="Refresh ${esc(v.code)}">${ICON.refresh}</button></div>
+      <span class="status ${v.cls}">${esc(v.label)}</span></div>
     <a class="card-link" href="${href}">
     ${tagRow(v)}
     ${v.oPt && v.dPt ? `<div class="minimap" data-map="${v.fid}/${v.id}"></div>` : ''}
@@ -2069,8 +2115,9 @@ function todayCard(v) {
       <div style="text-align:right"><div class="lbl">${esc(v.dCity)} · ${esc(v.d)}</div><div class="t">${v.arrText}<span class="z"> IST ${v.plus}</span></div></div>
     </div>` : `<div class="small-line" style="font-size:11px;font-weight:700">${esc(v.note)}</div>`}
     ${v.local.map((l) => `<div class="small-line" style="text-align:right">${esc(l)}</div>`).join('')}
-    ${over}${updatedLine(v)}
-    <div class="travellers">${t}</div></a></div>`;
+    ${over}</a>
+    ${liveBox(v)}
+    <a class="card-link" href="${href}"><div class="travellers">${t}</div></a></div>`;
 }
 
 function upcomingCard(v) {
@@ -2210,12 +2257,9 @@ function renderDetail(fid, flid) {
     ${v.tags.length ? `<div class="tags" style="margin:4px 0 10px">${v.tags.map((t) => `<span class="chg ${t.kind}">${esc(t.text)}</span>`).join('')}</div>` : ''}
     ${v.oPt && v.dPt ? `<div class="bigmap" data-map="${fid}/${flid}" data-interactive="1"></div>` : ''}
     ${v.pos && v.pos.estimated ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" data-est="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
-      <div class="small-line" style="margin-top:2px">Estimated position · ${estSeenText(v)}</div>`
-    : v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>
-      <div class="small-line" style="margin-top:2px">Position updated ${ago(v.pos.at)} (${fmt(v.pos.at)} IST)${seenAgo > 15 ? ' · gaps are normal over the sea' : ''}${flight.pos_how === 'route' ? ` · <button class="info-link" data-act="why-match" aria-expanded="${!!S.whyMatch}">Best match <span aria-hidden="true">ⓘ</span></button>` : ''}</div>
-      ${flight.pos_how === 'route' && S.whyMatch ? whyMatchBox(flight, v) : ''}`
-    : flight.pos_note && inAirWindow({ status: flight.status, sched_out: flight.sched_out, est_out: flight.est_out, act_out: flight.act_out, sched_in: flight.sched_in, est_in: flight.est_in, act_in: flight.act_in }, Date.now())
-      ? `<div class="small-line" style="margin-top:10px">${ICON.pin} ${esc(flight.pos_note)}${flight.pos_checked ? ` (checked ${ago(flight.pos_checked)})` : ''}</div>` : ''}
+`
+    : v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}" data-long="1" style="font-size:13px;margin-top:12px">${ICON.pin}<span>Locating…</span></div>` : ''}
+    ${liveBox(v, { page: true, flight })}
     <section class="panel">
       <div class="h-row" style="justify-content:space-between;align-items:baseline"><div style="font-size:15px;font-weight:var(--heavy)">${esc(headline)}</div>
         ${v.statusKey === 'air' ? `<div style="font-weight:800;color:var(--accent-text)">${Math.round(v.progress * 100)}%</div>` : ''}</div>
@@ -2234,10 +2278,6 @@ function renderDetail(fid, flid) {
         ${v.pos && v.pos.alt != null ? `<div class="stat"><div class="k">Altitude</div><b>${Number(v.pos.alt).toLocaleString('en-IN')} ft</b></div>` : ''}
         ${v.pos && v.pos.speed != null ? `<div class="stat"><div class="k">Speed</div><b>${v.pos.speed} km/h</b></div>` : ''}
         ${flight.aircraft ? `<div class="stat"><div class="k">Aircraft</div><b>${esc(flight.aircraft)}</b></div>` : ''}</div>` : ''}
-      <div class="h-row" style="justify-content:space-between;margin-top:12px">
-        <div class="updated" style="margin:0">${ICON.clock}<span>${v.checkedAt ? `Times checked ${ago(v.checkedAt)} (${fmt(v.checkedAt)} IST)` : 'Times not checked yet'}</span></div>
-        <button class="btn small" data-act="refresh" data-id="${v.key}" style="min-height:34px;padding:0 12px;gap:6px">${ICON.refresh}Refresh</button>
-      </div>
     </section>
     <section class="panel"><div class="h-row" style="justify-content:space-between"><h3 style="margin:0">Travelling</h3>${S.editTravellers ? '' : '<button class="btn small" data-act="edit-travellers" style="min-height:34px">Edit</button>'}</div>
       <div style="margin-top:8px">${travellers}</div></section>
