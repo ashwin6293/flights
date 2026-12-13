@@ -2202,10 +2202,82 @@ function phIdentify() {
 function trackScreen(name, props = {}) {
   const key = name + '|' + location.hash.split('?')[0];
   if (ph.screen === name && ph.lastKey === key) return;
-  ph.screen = name; ph.lastKey = key;
+  ph.screen = name; ph.lastKey = key; ph.flight = props.flight ? props : null;
   track('Opened ' + name, { screen: name, ...props });
 }
 const flightProps = (ident, from, to) => ({ flight: pretty(ident), airline: (ident || '').slice(0, 2), route: from && to ? `${from}-${to}` : undefined });
+
+// Every tap: what was tapped, which part of the screen it was in, and which screen.
+// The event reads like "Tapped Check now · Location box · Home".
+const TAP_WHAT = {
+  'toggle-menu': 'Family menu', 'pick-family': 'Family in menu', filter: 'Person chip', theme: 'Theme button', 'set-theme': 'Theme option',
+  refresh: 'Check now', 'refresh-card': 'Check now', 'why-match': 'Best match info', invite: 'Invite', install: 'Install app',
+  'alerts-on': 'Turn on alerts', 'alert-test': 'Test alert', 'edit-travellers': 'Edit travellers', 'edit-done': 'Done editing', tt: 'Traveller',
+  upload: 'Upload boarding pass', 'remove-flight': 'Remove flight', 'remove-member': 'Remove member', 'make-admin': 'Make admin',
+  'unmake-admin': 'Remove admin', 'change-code': 'Change code', 'show-code': 'Show code', 'hide-code': 'Hide code', 'leave-family': 'Leave family',
+  'delete-family': 'Delete family', 'i-am': 'This is me', pick: 'Traveller', 'add-fam': 'Family choice', 'scan-fam': 'Family choice',
+  'people-fam': 'Family tab', match: 'Passenger match', unmatch: 'Not this passenger', other: 'Also travelling', 'new-from-pass': 'Add passenger from pass',
+  'confirm-add': 'Save flight', 'toggle-person-form': 'Add person', 'remove-person': 'Remove person', 'dev-hide': 'Hide developer options',
+  'toggle-src': 'Data source names', 'dev-lock': 'Lock developer options', 'fr24-test': 'Flightradar24 test', 'copy-rules': 'Copy rules', 'reset-keys': 'Reset keys',
+};
+const HREF_WHAT = [[/^#\/flight\//, 'Flight'], [/^#\/add/, 'Add flight'], [/^#\/people/, 'People'], [/^#\/settings/, 'Settings'], [/^#\/scan/, 'Scan boarding pass'],
+  [/^#\/how/, 'How to use'], [/^#\/create/, 'Create a family'], [/^#\/join/, 'Join a family'], [/^#\/?$/, 'Flights']];
+function tapPlace(el) {
+  if (el.closest('#nav')) return 'Bottom bar';
+  if (el.closest('.leaflet-container')) return 'Map';
+  if (el.closest('.bar')) return 'Top bar';
+  if (el.closest('.live')) return 'Location box';
+  if (el.closest('.explain')) return 'Best match info';
+  if (el.closest('.chips')) return 'Person filter';
+  if (el.closest('.fam-switch')) return 'Family menu';
+  if (el.closest('details.past')) return 'Earlier flights';
+  if (el.closest('.card.up')) return 'Upcoming flight card';
+  if (el.closest('.card')) return 'Flying today card';
+  const pick = el.closest('.people-pick');
+  if (pick) { const l = pick.parentElement && pick.parentElement.querySelector('.f-label'); return l ? l.textContent.trim() : "Who's travelling"; }
+  const panel = el.closest('.panel, section, form');
+  const h = panel && panel.querySelector('h3, h2');
+  if (h) return h.textContent.trim().slice(0, 40);
+  if (el.closest('form')) return 'Form';
+  return 'Page';
+}
+function tapWhat(el) {
+  const act = el.dataset.act, href = el.getAttribute('href') || '';
+  const label = (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (act === 'set-theme') return `Theme: ${label}`;
+  if (act && TAP_WHAT[act]) return TAP_WHAT[act];
+  if (el.closest('.leaflet-control-zoom-in')) return 'Zoom in';
+  if (el.closest('.leaflet-control-zoom-out')) return 'Zoom out';
+  if (el.closest('.leaflet-container')) return 'Map link';
+  if (el.tagName === 'SUMMARY') { const h = (el.querySelector('h2, h3') || el).textContent.trim().replace(/\s*▾$/, ''); return (el.closest('details').open ? 'Close ' : 'Open ') + h; }
+  if (/^Back\b/.test(label)) return 'Back';
+  if (/^https?:/.test(href)) { try { return 'Link to ' + new URL(href).hostname.replace(/^www\./, ''); } catch { return 'Link'; } }
+  for (const [re, name] of HREF_WHAT) if (re.test(href)) return name;
+  return label || el.tagName.toLowerCase();
+}
+function flightOfTap(el) {
+  const a = el.closest('a[href^="#/flight/"]') || el.closest('.card')?.querySelector('a[href^="#/flight/"]');
+  if (a) {
+    const [, , fid, flid] = a.getAttribute('href').split('?')[0].split('/');
+    const fl = fam(fid) && fam(fid).doc.flights && fam(fid).doc.flights[flid];
+    if (fl) { const c = S.cache[cacheKeyOf(fl.ident, fl.date)]; return flightProps(fl.ident, c && c.data && c.data.origin, c && c.data && c.data.dest); }
+  }
+  const ck = el.dataset.act === 'refresh-card' && S.cache[el.dataset.id];
+  if (ck) return flightProps(ck.ident, ck.data && ck.data.origin, ck.data && ck.data.dest);
+  return ph.screen === 'Flight page' && ph.flight ? { flight: ph.flight.flight, airline: ph.flight.airline, route: ph.flight.route } : {};
+}
+document.addEventListener('click', (e) => {
+  if (!PH_ON) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return; // typing fields, and the repeat click a label sends to its box
+  const el = e.target.closest('a, button, [data-act], summary, label');
+  if (!el || el.disabled) return;
+  try {
+    const what = tapWhat(el), place = tapPlace(el), screen = ph.screen || 'Page';
+    const label = (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const extra = el.dataset.act === 'set-theme' || el.dataset.act === 'theme' ? { theme: el.dataset.theme || (S.theme === 'dark' ? 'warm' : 'dark') } : {};
+    track(`Tapped ${what} · ${place} · ${screen}`, { tapped: what, place, label: label || undefined, ...flightOfTap(el), ...extra });
+  } catch {}
+}, true);
 
 function route() {
   cleanup();
@@ -3124,12 +3196,6 @@ document.addEventListener('click', async (e) => {
   if (el.tagName === 'A') return;
   e.preventDefault();
   try {
-    // Taps worth knowing about (what was tapped, on which screen).
-    const TAPS = { filter: 'Used person filter', theme: 'Changed theme', 'set-theme': 'Changed theme', 'pick-family': 'Switched family view', refresh: 'Tapped Check now', 'refresh-card': 'Tapped Check now', 'why-match': 'Opened Best match info', invite: 'Shared invite', install: 'Tapped Install app', 'alerts-on': 'Tapped Turn on alerts', 'edit-travellers': 'Started editing travellers', upload: 'Tapped Upload boarding pass', 'remove-flight': 'Tapped Remove flight', 'remove-member': 'Tapped Remove member', 'make-admin': 'Made someone admin', 'change-code': 'Tapped Change code', 'leave-family': 'Tapped Leave family', 'delete-family': 'Tapped Delete family', 'i-am': 'Picked who they are' };
-    if (TAPS[act]) {
-      const ck = (act === 'refresh-card' || act === 'refresh') && S.cache[id];
-      track(TAPS[act], { ...(ck ? flightProps(ck.ident, ck.data && ck.data.origin, ck.data && ck.data.dest) : {}), ...(act === 'filter' ? { person: el.textContent.trim() } : {}), ...(act === 'set-theme' || act === 'theme' ? { theme: el.dataset.theme || (S.theme === 'dark' ? 'warm' : 'dark') } : {}) });
-    }
     switch (act) {
       case 'toggle-menu': S.menuOpen = !S.menuOpen; return route();
       case 'pick-family': S.current = id; ls.set('ff_current', id); S.menuOpen = false; S.filter = 'all'; return route();
@@ -3322,6 +3388,7 @@ window.addEventListener('popstate', () => {
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="#"]');
   if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey) return;
+  if (a.closest('.leaflet-container')) return; // the map's own + / − buttons are links to "#"; leave them to the map
   const href = a.getAttribute('href');
   if ((a.getAttribute('aria-label') || '').startsWith('Back')) { e.preventDefault(); goBack(href); return; }
   if (href === '#/' || href === '#') { e.preventDefault(); if (location.hash === '#/') route(); else goHome(); }
