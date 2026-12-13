@@ -118,7 +118,7 @@ function flightRow(fid, flid, f) {
   return {
     id: flid, fid, key, ident: f.ident, flight_date: f.date, airline: wrongAirline ? null : d.airline || null,
     origin: d.origin || f.from || null, dest: d.dest || f.to || null,
-    sched_out: d.sched_out || null, est_out: d.est_out || null, act_out: d.act_out || null,
+    sched_out: d.sched_out || null, est_out: d.est_out || null, act_out: d.act_out || null, act_out_air: !!d.act_out_air,
     sched_in: d.sched_in || null, est_in: d.est_in || null, act_in: d.act_in || null,
     status: c.data ? d.status : 'pending',
     gate_out: d.gate_out, terminal_out: d.terminal_out, gate_in: d.gate_in, terminal_in: d.terminal_in, baggage: d.baggage, aircraft: d.aircraft, aircraft_reg: d.aircraft_reg || null, diverted_to: d.diverted_to || null,
@@ -284,7 +284,8 @@ const bestArr = (d) => {
   const given = d.est_in || d.sched_in || null;
   const dep = bestDep(d);
   const dur = d.sched_out && d.sched_in ? Date.parse(d.sched_in) - Date.parse(d.sched_out) : NaN;
-  const fromDep = dep && dur > 0 ? new Date(Date.parse(dep) + dur).toISOString() : null;
+  // A take-off time seen by a tracker is about 12 min after leaving the gate (taxiing), so allow for it.
+  const fromDep = dep && dur > 0 ? new Date(Date.parse(dep) + dur - (d.act_out_air && dep === d.act_out ? 12 * 60000 : 0)).toISOString() : null;
   if (!given) return fromDep;
   return fromDep && Date.parse(fromDep) > Date.parse(given) ? fromDep : given;
 };
@@ -381,7 +382,8 @@ function changesFor(key, c, data) {
   const was = c.data || null;
   const ch = {};
   if (was) {
-    for (const kf of ['act_out', 'act_in', 'eta_live', 'diverted_to', 'aircraft_reg']) if (!data[kf] && was[kf]) data[kf] = was[kf];
+    if (!data.act_out && was.act_out) { data.act_out = was.act_out; if (was.act_out_air) data.act_out_air = true; }
+    for (const kf of ['act_in', 'eta_live', 'diverted_to', 'aircraft_reg']) if (!data[kf] && was[kf]) data[kf] = was[kf];
     const rank = { scheduled: 1, departed: 2, diverted: 3, landed: 4, cancelled: 5 };
     if ((rank[was.status] || 0) > (rank[data.status] || 0)) data.status = was.status;
     if (!data.position && was.position && data.status === 'departed') data.position = was.position;
@@ -494,7 +496,7 @@ async function updatePosition(key, now) {
     if (r.type && !data.aircraft) data.aircraft = r.type;
     // Flightradar24 shows the plane heading somewhere else: a diversion (or a return to the departure airport).
     if (r.dest && d.dest && r.dest !== d.dest && !p.onGround && S.airports[r.dest] && data.act_out) data.diverted_to = r.dest;
-    if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.status = 'departed'; }
+    if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.act_out_air = true; data.status = 'departed'; }
     // Landed = slow on the ground within 30 km of where it is going (never while taxiing out at the departure airport).
     const goingTo = S.airports[data.diverted_to || data.dest];
     const nearGoal = goingTo && distanceKm([p.lat, p.lon], [goingTo[3], goingTo[4]]) < 30;
@@ -792,6 +794,13 @@ function updatedLine(v) {
 // Location box: when the plane's location was last updated, plus a clear "Check now" button.
 // page = true on the flight page (adds the "Best match" explainer and fuller wording).
 function liveBox(v, { page = false, flight = null } = {}) {
+  if (v.statusKey === 'cancelled') return '';
+  if (v.statusKey === 'landed') {
+    const f = v.f, landed = f.act_in;
+    const sub = [landed ? `at ${fmt(landed)} IST` : 'Not confirmed yet', f.baggage ? `Belt ${esc(f.baggage)}` : ''].filter(Boolean).join(' · ');
+    return `<div class="live landed"><div class="live-info"><div class="live-main"><span class="dot" aria-hidden="true"></span>${landed ? `Landed ${ago(landed)}` : 'Landed (est.)'}</div>
+      <div class="live-sub">${sub}</div></div></div>`;
+  }
   const p = v.pos;
   let state, main, sub = [];
   if (p && p.estimated) {
@@ -821,6 +830,31 @@ function liveBox(v, { page = false, flight = null } = {}) {
   </div>${page && v.bestMatch && S.whyMatch ? whyMatchBox(flight, v) : ''}`;
 }
 
+// Punctuality against the timetable: 15 min or more late = late, 5 min or more early = early, else on time.
+function punct(sched, actual) {
+  if (!sched || !actual) return null;
+  const d = Math.round((Date.parse(actual) - Date.parse(sched)) / 60000);
+  if (isNaN(d)) return null;
+  if (d >= 15) return { kind: 'late', text: `${dur(d)} late` };
+  if (d <= -5) return { kind: 'early', text: `${dur(-d)} early` };
+  return { kind: 'ontime', text: 'On time' };
+}
+// "Sched 13:10 · 23 min late" under a time. Departure: a take-off seen by a tracker includes taxiing, so no tag from it.
+function timeNote(v, side, long = false) {
+  const f = v.f;
+  const sched = side === 'dep' ? f.sched_out : f.sched_in;
+  const shown = side === 'dep' ? v.dep : v.arr;
+  if (!sched || !shown) return '';
+  const basis = side === 'dep' ? (f.act_out && !f.act_out_air ? f.act_out : !f.act_out ? f.est_out || f.sched_out : f.est_out)
+    : v.statusKey === 'landed' && !f.act_in ? null : shown; // an unconfirmed landing has no real arrival time to judge
+  const p = basis ? punct(sched, basis) : null;
+  const parts = [];
+  if (fmt(shown) !== fmt(sched)) parts.push(`<span class="sch">${long ? 'Scheduled' : 'Sched'} ${fmt(sched)}</span>`);
+  if (side === 'dep' && f.act_out_air && !p) parts.push('<span class="sch">take-off time</span>');
+  if (p) parts.push(`<span class="pt ${p.kind}">${p.text}</span>`);
+  return parts.join(long ? ' · ' : '');
+}
+
 const tagRow = (v) => (v.tags.length ? `<div class="tags">${v.tags.map((t) => `<span class="chg ${t.kind} ${t.isNew ? 'new' : ''}">${t.isNew ? '<i>NEW</i>' : ''}${esc(t.text)}</span>`).join('')}</div>` : '');
 const famTag = (v) => (isAllView() ? `<span class="fam-tag">${esc(v.famNames.join(' + '))}</span>` : '');
 
@@ -835,9 +869,9 @@ function todayCard(v) {
     ${tagRow(v)}
     ${v.oPt && v.dPt ? `<div class="minimap" data-map="${v.fid}/${v.id}"></div>` : ''}
     ${v.dep ? `<div class="times">
-      <div><div class="lbl">${esc(v.o)} · ${esc(v.oCity)}</div><div class="t">${v.depText}<span class="z"> IST</span></div></div>
+      <div><div class="lbl">${esc(v.o)} · ${esc(v.oCity)}</div><div class="t">${v.depText}<span class="z"> IST</span></div><div class="tnote">${timeNote(v, 'dep')}</div></div>
       <div class="mid">${esc(v.mid)}</div>
-      <div style="text-align:right"><div class="lbl">${esc(v.dCity)} · ${esc(v.d)}</div><div class="t">${v.arrText}<span class="z"> IST ${v.plus}</span></div></div>
+      <div style="text-align:right"><div class="lbl">${esc(v.dCity)} · ${esc(v.d)}</div><div class="t">${v.arrText}<span class="z"> IST ${v.plus}</span></div><div class="tnote">${timeNote(v, 'arr')}</div></div>
     </div>` : `<div class="small-line" style="font-size:11px;font-weight:700">${esc(v.note)}</div>`}
     ${v.local.map((l) => `<div class="small-line" style="text-align:right">${esc(l)}</div>`).join('')}
     ${over}</a>
@@ -962,12 +996,12 @@ function renderDetail(fid, flid) {
   const depLbl = flight.act_out ? 'Departed' : 'Departs', arrLbl = flight.act_in ? 'Landed' : 'Arrives';
   const lateBy = flight.sched_out && v.dep ? Math.round((Date.parse(v.dep) - Date.parse(flight.sched_out)) / 60000) : 0;
   const headline = v.statusKey === 'air' ? (v.mid.includes('lands in') ? 'Lands in ' + v.mid.split('lands in ')[1] : 'Landing now')
-    : v.statusKey === 'landed' ? `Landed at ${fmt(flight.act_in)} IST`
+    : v.statusKey === 'landed' ? (flight.act_in ? `Landed at ${fmt(flight.act_in)} IST` : 'Landed (not confirmed yet)')
     : v.statusKey === 'cancelled' ? 'This flight was cancelled'
     : v.dep ? (v.mid || `Departs ${dayLabel(v.depKey)}`) : v.note;
   const ch = flight.changes || {};
   const timeChanged = !flight.act_out && lateBy >= 5;
-  const depSub = flight.sched_out ? (timeChanged ? `<s>${fmt(flight.sched_out)}</s> <b class="chg-text">${lateBy} min late</b>` : v.dep !== flight.sched_out ? 'Scheduled ' + fmt(flight.sched_out) + (lateBy >= 5 ? ` · ${lateBy} min late` : '') : 'On time') : '';
+  const depSub = timeChanged ? `<s>${fmt(flight.sched_out)}</s> ${timeNote(v, 'dep', true).replace(/^Scheduled [0-9:]+ · /, '')}` : timeNote(v, 'dep', true);
   const gateChanged = ch.gate_out && ch.gate_out.from && ch.gate_out.to === flight.gate_out;
   const gateHtml = flight.gate_out ? (gateChanged ? `Gate <s>${esc(ch.gate_out.from)}</s> <b class="chg-text">${esc(flight.gate_out)}</b>` : 'Gate ' + esc(flight.gate_out)) : '';
   const famLabel = multi() ? ` · ${esc(f.name)}` : '';
@@ -995,7 +1029,7 @@ function renderDetail(fid, flid) {
           ${v.oTz !== IST ? `<div class="muted" style="font-size:11px">${fmt(v.dep, v.oTz)} local time</div>` : ''}
           <div style="font-size:11px;font-weight:800;margin-top:6px">${[flight.terminal_out && 'Terminal ' + esc(flight.terminal_out), gateHtml].filter(Boolean).join(' · ')}</div></div>
         <div style="text-align:right"><div class="k">${arrLbl} · ${esc(v.d)}</div><div class="v">${v.arrText} <span style="font-size:11px" class="muted">IST ${v.plus}</span></div>
-          <div class="muted" style="font-size:11px">${flight.sched_in ? (v.arr !== flight.sched_in ? 'Scheduled ' + fmt(flight.sched_in) : 'On time') : ''}</div>
+          <div class="muted" style="font-size:11px">${timeNote(v, 'arr', true)}</div>
           ${v.dTz !== IST && v.arr ? `<div class="muted" style="font-size:11px">${fmt(v.arr, v.dTz)} local time</div>` : ''}
           <div style="font-size:11px;font-weight:800;margin-top:6px">${[flight.terminal_in && 'Terminal ' + esc(flight.terminal_in), flight.baggage && 'Belt ' + esc(flight.baggage)].filter(Boolean).join(' · ')}</div></div>
       </div>` : ''}
@@ -1824,7 +1858,7 @@ async function seedDemo() {
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
 // Test hook (only with ?debug in the address).
-if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm, liveBox };
+if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote };
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

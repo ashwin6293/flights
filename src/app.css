@@ -310,3 +310,14 @@ details.past .card { opacity: .85; }
 [data-theme="dark"] .live.fresh .dot { background: #34D399; box-shadow: 0 0 8px rgba(52, 211, 153, .7); }
 [data-theme="dark"] .live.stale .dot { background: #FBBF24; box-shadow: 0 0 8px rgba(251, 191, 36, .6); }
 [data-theme="dark"] .check-btn { background: linear-gradient(135deg, #22D3EE, #818CF8); color: #05070D; box-shadow: 0 0 12px rgba(34, 211, 238, .35); }
+
+/* Scheduled time + punctuality under each time */
+.tnote { font-size: 10.5px; font-weight: 700; color: var(--muted); margin-top: 2px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.times > div:last-child .tnote { align-items: flex-end; }
+.tnote .sch { white-space: nowrap; }
+.pt { white-space: nowrap; }
+.pt { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 800; }
+.pt.late { background: var(--warn-bg); color: var(--warn-fg); }
+.pt.early, .pt.ontime { background: var(--ok-bg); color: var(--ok-fg); }
+.live.landed .dot { background: #16A34A; }
+[data-theme="dark"] .live.landed .dot { background: #34D399; }
