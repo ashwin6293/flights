@@ -321,3 +321,10 @@ details.past .card { opacity: .85; }
 .pt.early, .pt.ontime { background: var(--ok-bg); color: var(--ok-fg); }
 .live.landed .dot { background: #16A34A; }
 [data-theme="dark"] .live.landed .dot { background: #34D399; }
+
+/* How to use */
+.how-link { display: block; text-align: center; font-weight: 800; font-size: 13px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; padding: 6px; }
+.how-step { display: flex; gap: 12px; align-items: flex-start; }
+.how-n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 900; font-size: 13px; }
+.how-h { font-weight: 800; font-size: 14px; }
+.how-t { font-size: 13px; color: var(--muted); margin-top: 2px; line-height: 1.4; }

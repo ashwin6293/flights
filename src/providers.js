@@ -116,10 +116,10 @@ export function callsignFor(ident) {
 
 // Community ADS-B networks (free, no key). Each is tried in turn until one answers.
 const ADSB = [
-  { cs: (c) => `https://opendata.adsb.fi/api/v2/callsign/${c}`, hex: (h) => `https://opendata.adsb.fi/api/v2/hex/${h}`, area: (la, lo, nm) => `https://opendata.adsb.fi/api/v2/lat/${la}/lon/${lo}/dist/${nm}` },
-  { cs: (c) => `https://api.airplanes.live/v2/callsign/${c}`, hex: (h) => `https://api.airplanes.live/v2/hex/${h}`, area: (la, lo, nm) => `https://api.airplanes.live/v2/point/${la}/${lo}/${nm}` },
-  { cs: (c) => `https://api.adsb.lol/v2/callsign/${c}`, hex: (h) => `https://api.adsb.lol/v2/hex/${h}`, area: (la, lo, nm) => `https://api.adsb.lol/v2/point/${la}/${lo}/${nm}` },
-  { cs: (c) => `https://api.adsb.one/v2/callsign/${c}`, hex: (h) => `https://api.adsb.one/v2/hex/${h}`, area: (la, lo, nm) => `https://api.adsb.one/v2/point/${la}/${lo}/${nm}` },
+  { name: 'adsb.fi', cs: (c) => `https://opendata.adsb.fi/api/v2/callsign/${c}`, hex: (h) => `https://opendata.adsb.fi/api/v2/hex/${h}`, area: (la, lo, nm) => `https://opendata.adsb.fi/api/v2/lat/${la}/lon/${lo}/dist/${nm}` },
+  { name: 'airplanes.live', cs: (c) => `https://api.airplanes.live/v2/callsign/${c}`, hex: (h) => `https://api.airplanes.live/v2/hex/${h}`, area: (la, lo, nm) => `https://api.airplanes.live/v2/point/${la}/${lo}/${nm}` },
+  { name: 'adsb.lol', cs: (c) => `https://api.adsb.lol/v2/callsign/${c}`, hex: (h) => `https://api.adsb.lol/v2/hex/${h}`, area: (la, lo, nm) => `https://api.adsb.lol/v2/point/${la}/${lo}/${nm}` },
+  { name: 'adsb.one', cs: (c) => `https://api.adsb.one/v2/callsign/${c}`, hex: (h) => `https://api.adsb.one/v2/hex/${h}`, area: (la, lo, nm) => `https://api.adsb.one/v2/point/${la}/${lo}/${nm}` },
 ];
 
 // Returns { reached, ac[] }: reached is false when no network could be read from this phone.
@@ -129,7 +129,7 @@ async function adsbQuery(kind, ...args) {
       const res = await fetch(src[kind](...args));
       if (!res.ok) continue;
       const data = await res.json();
-      return { reached: true, ac: (data.ac || data.aircraft || []).filter((a) => typeof a.lat === 'number') };
+      return { reached: true, name: src.name, ac: (data.ac || data.aircraft || []).filter((a) => typeof a.lat === 'number') };
     } catch { /* blocked or offline: try the next network */ }
   }
   return { reached: false, ac: [] };
@@ -206,14 +206,14 @@ export async function fr24Position(relay, ident) {
 // Returns { pos, hex, cs, how, reached }.
 export async function findPlane({ hex, callsign, airline, from, to, expect, exclude = [] }) {
   let reached = false;
-  const hit = (ac, how) => ({ pos: toPos(ac), hex: ac.hex, cs: String(ac.flight || '').trim(), how, reached: true });
+  const hit = (ac, how, src) => ({ pos: { ...toPos(ac), src }, hex: ac.hex, cs: String(ac.flight || '').trim(), how, reached: true });
   if (hex) {
     const r = await adsbQuery('hex', encodeURIComponent(hex)); reached ||= r.reached;
-    if (r.ac[0]) return hit(r.ac[0], 'hex');
+    if (r.ac[0]) return hit(r.ac[0], 'hex', r.name);
   }
   if (callsign) {
     const r = await adsbQuery('cs', encodeURIComponent(String(callsign).toUpperCase())); reached ||= r.reached;
-    if (r.ac[0]) return hit(r.ac[0], 'callsign');
+    if (r.ac[0]) return hit(r.ac[0], 'callsign', r.name);
   }
   if (airline && from && to && expect) {
     const total = distKm(from, to);
@@ -234,7 +234,7 @@ export async function findPlane({ hex, callsign, airline, from, to, expect, excl
       const score = offRoute + distKm(here, expect) * 0.15 + angleDiff(trk, bearing(here, to));
       if (!best || score < best.score) best = { ac, score };
     }
-    if (best) return hit(best.ac, 'route');
+    if (best) return hit(best.ac, 'route', r.name);
   }
   return { pos: null, reached };
 }

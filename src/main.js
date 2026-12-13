@@ -31,6 +31,9 @@ const S = {
   seen: ls.json('ff_seen', {}),           // flight key -> time this phone last opened it (for "new" tags)
   notified: ls.json('ff_notified', null),  // flight key -> newest alert already shown
   devUnlocked: sessionStorage.getItem('ff_dev') === '1',
+  devShown: ls.get('ff_dev_shown') === '1',   // developer options appear after tapping "Dark flight board" 10 times
+  showSrc: ls.get('ff_show_src') === '1',     // show which service found the plane (developer option, this phone only)
+  themeTaps: 0, themeTapAt: 0,
   codes: {},          // fid -> code (admins, after tapping Show)
 };
 
@@ -314,7 +317,7 @@ function statusDue(key, now) {
   // Lookups per flight: 4 h and 90 min before take-off, just before, and after landing (baggage belt).
   const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
   // A second try for the baggage belt 40 min after arrival, only if the first one didn't have it.
-  const slots = [dep - 4 * 3600e3, dep - 90 * 60000, dep - 15 * 60000, arr + 20 * 60000, ...(d.baggage ? [] : [arr + 40 * 60000])].filter((t) => !isNaN(t));
+  const slots = [dep - 4 * 3600e3, dep - 90 * 60000, dep - 15 * 60000, arr + 20 * 60000].filter((t) => !isNaN(t));
   return slots.some((t) => last < t && t <= now);
 }
 
@@ -716,6 +719,7 @@ function route() {
   const [path, query = ''] = location.hash.replace(/^#/, '').split('?');
   const params = new URLSearchParams(query);
   try {
+    if (path === '/how') return renderHow();
     if (!S.db) {
       // First visit: Create / Join (or an invite link) needs the shared database, so connect first.
       if ((path === '/create' || path === '/join') && CONFIG_OK()) {
@@ -792,6 +796,8 @@ function updatedLine(v) {
   return `<div class="updated">${ICON.clock}<span>${esc(t.charAt(0).toUpperCase() + t.slice(1))}</span></div>`;
 }
 
+const srcName = (src) => (src === 'fr24' ? 'Flightradar24' : src);
+
 // Location box: when the plane's location was last updated, plus a clear "Check now" button.
 // page = true on the flight page (adds the "Best match" explainer and fuller wording).
 function liveBox(v, { page = false, flight = null } = {}) {
@@ -806,12 +812,12 @@ function liveBox(v, { page = false, flight = null } = {}) {
   let state, main, sub = [];
   if (p && p.estimated) {
     state = 'est'; main = 'Estimated location';
-    sub.push(p.byFr24 ? 'Estimated by Flightradar24' : page ? estSeenText(v) : p.seenAt ? `Last updated ${fmt(p.seenAt)} IST` : 'No live update yet');
+    sub.push(p.byFr24 ? (S.showSrc ? 'Estimated by Flightradar24' : 'Estimated by live tracking') : page ? estSeenText(v) : p.seenAt ? `Last updated ${fmt(p.seenAt)} IST` : 'No live update yet');
   } else if (p && p.at) {
     const mins = minsAgo(p.at);
     state = mins <= 10 ? 'fresh' : 'stale';
     main = `Location updated ${ago(p.at)}`;
-    sub.push(`at ${fmt(p.at)} IST${p.src === 'fr24' ? ' · Flightradar24' : ''}`);
+    sub.push(`at ${fmt(p.at)} IST${S.showSrc && p.src ? ' · ' + esc(srcName(p.src)) : ''}`);
     if (v.bestMatch) sub.push(page ? `<button class="info-link" data-act="why-match" aria-expanded="${!!S.whyMatch}">Best match <span aria-hidden="true">ⓘ</span></button>` : 'best match');
   } else {
     state = 'none';
@@ -943,7 +949,7 @@ function renderHome() {
       <a class="btn primary pill" href="#/add" style="min-height:40px;font-size:12px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
     </div>
     ${S.mode === 'demo' ? `<div class="demo-bar"><span>You're viewing the <b>demo</b> with sample data.</span><button class="btn small mini" data-act="end-demo">Exit demo</button></div>` : ''}
-    ${noKey ? `<div class="warn-banner" style="margin-top:12px">Flight times aren't set up yet. The app owner needs to add a data key in Settings → Developer options.</div>` : ''}
+    ${noKey ? `<div class="warn-banner" style="margin-top:12px">Flight times aren't set up yet. The app owner needs to add a data key.</div>` : ''}
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     ${body}
   </div>`;
@@ -1361,7 +1367,7 @@ function renderSettings() {
   const usedRow = (i) => (((S.usage || {})[m] || {})['k' + i] || 0);
   const ex = ((S.config && S.config.exhausted) || {})[m] || {};
   const keys = (S.config && S.config.keys) || [];
-  const dev = S.devUnlocked
+  const dev = !S.devShown ? '' : S.devUnlocked
     ? `<form class="panel stack" id="keys-form" style="gap:12px" novalidate><h3 style="margin:0">Developer options</h3>
         <div class="muted" style="font-size:11px;margin-top:-6px">Aviationstack keys, tried in order. If one is used up or stops working, the next is used. Shared by every family.</div>
         ${[0, 1, 2].map((i) => `<div><label class="f" for="key${i}">${i === 0 ? 'Main key' : 'Backup key ' + i}</label>
@@ -1379,13 +1385,17 @@ function renderSettings() {
         ${Object.keys(ex).length ? '<button type="button" class="btn small block" data-act="reset-keys">Try skipped keys again</button>' : ''}
         <details><summary class="muted" style="font-weight:800;cursor:pointer">Firestore rules (for setup)</summary>
           <pre class="mono" style="white-space:pre-wrap;font-size:10px">${esc(FIRESTORE_RULES)}</pre><button type="button" class="btn small" data-act="copy-rules">Copy rules</button></details>
+        <div><button type="button" class="btn small block" data-act="toggle-src" aria-pressed="${S.showSrc}">Show data source names: <b>${S.showSrc ? 'On' : 'Off'}</b></button>
+          <div class="muted" style="font-size:11px;margin-top:4px">Adds Flightradar24, adsb.fi and so on to the location line. This phone only.</div></div>
         <button type="button" class="btn small block" data-act="dev-lock">Lock developer options</button>
+        <button type="button" class="btn small block" data-act="dev-hide">Hide developer options</button>
       </form>`
     : `<form class="panel" id="dev-form" novalidate><h3>Developer options</h3>
-        <div class="h-row"><input class="input grow" name="pw" type="password" inputmode="numeric" placeholder="Password" autocomplete="off"><button class="btn" type="submit">Open</button></div></form>`;
+        <div class="h-row"><input class="input grow" name="pw" type="password" inputmode="numeric" placeholder="Password" autocomplete="off"><button class="btn" type="submit">Open</button></div>
+        <button type="button" class="btn small block" data-act="dev-hide" style="margin-top:10px">Hide developer options</button></form>`;
   $app.innerHTML = `<div class="screen">
     <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>Settings</h1></div>
-    <section class="panel"><h3>Look</h3><div class="seg">
+    <section class="panel"><h3>Theme</h3><div class="seg">
       <button data-act="set-theme" data-theme="warm" aria-pressed="${S.theme === 'warm'}">Warm</button>
       <button data-act="set-theme" data-theme="dark" aria-pressed="${S.theme === 'dark'}">Dark flight board</button></div></section>
     ${install}
@@ -1411,6 +1421,23 @@ function renderWelcome() {
     ${CONFIG_OK() ? `<a class="btn primary block" href="#/create" data-act="go-live">Create a family</a>
     <a class="btn block" href="#/join" data-act="go-live">Join a family</a>` : `<div class="warn-banner">This copy of the app isn't connected to a database yet. The app owner needs to fill in <b>config.js</b> (see the setup guide).</div>`}
     <button class="btn block" data-act="start-demo">Try the demo</button>
+    <a class="how-link" href="#/how">How to use</a>
+  </div>`;
+}
+
+function renderHow() {
+  setNav(null);
+  const step = (n, h, t) => `<div class="how-step"><div class="how-n">${n}</div><div><div class="how-h">${h}</div><div class="how-t">${t}</div></div></div>`;
+  $app.innerHTML = `<div class="screen">
+    <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>How to use</h1></div>
+    <div class="panel stack" style="gap:16px">
+      ${step(1, 'Create or join a family', 'One person creates the family and picks a 4-digit code. Others join with the family name and code, or just tap the invite link.')}
+      ${step(2, 'Add a flight', 'Tap <b>+</b>, type the flight number and date, or scan the boarding pass. Choose who is flying.')}
+      ${step(3, 'Follow it', 'Everyone in the family sees times, gates, delays and the plane on the map. Open the app to see where it is now.')}
+      ${step(4, 'Turn on alerts', 'In Settings, allow alerts for delays, gate changes, take-off and landing.')}
+    </div>
+    <p class="muted" style="font-size:12px;text-align:center;margin-top:14px">All times are shown in India time (IST).</p>
+    <button class="btn block" data-act="start-demo" style="margin-top:8px">Try the demo</button>
   </div>`;
 }
 
@@ -1601,7 +1628,17 @@ document.addEventListener('click', async (e) => {
         if (location.hash.includes('?')) history.replaceState(history.state, '', '#/');
         return renderHome();
       case 'theme': return setTheme(S.theme === 'dark' ? 'warm' : 'dark');
-      case 'set-theme': return setTheme(el.dataset.theme);
+      case 'set-theme': {
+        // Tapping "Dark flight board" 10 times in a row shows the developer options on this phone.
+        if (el.dataset.theme === 'dark' && !S.devShown) {
+          const t = Date.now();
+          S.themeTaps = t - S.themeTapAt < 2000 ? S.themeTaps + 1 : 1; S.themeTapAt = t;
+          if (S.themeTaps >= 10) { S.devShown = true; S.themeTaps = 0; ls.set('ff_dev_shown', '1'); toast('Developer options are now shown'); }
+        }
+        return setTheme(el.dataset.theme);
+      }
+      case 'dev-hide': S.devShown = false; S.devUnlocked = false; ls.set('ff_dev_shown', null); sessionStorage.removeItem('ff_dev'); return renderSettings();
+      case 'toggle-src': S.showSrc = !S.showSrc; ls.set('ff_show_src', S.showSrc ? '1' : null); return renderSettings();
       case 'add-fam': S.addIdent = document.getElementById('fn')?.value; S.addDate = document.getElementById('dt')?.value; S.addFam = id; S.addPicked = null; return renderAdd();
       case 'scan-fam': { S.addFam = id; const m = matchPerson(S.scan.pass, peopleOf(id)); S.scan.personId = m ? m.id : null; S.scan.others = new Set(); return renderConfirm(); }
       case 'people-fam': S.peopleFam = id; S.showPersonForm = false; return renderPeople();
