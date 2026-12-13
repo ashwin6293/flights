@@ -1189,6 +1189,9 @@ async function aviationstack(ident, date, key) {
   }
   const st = f.flight_status;
   out.status = st === 'cancelled' ? 'cancelled' : st === 'diverted' ? 'diverted' : st === 'landed' ? 'landed' : st === 'active' ? 'departed' : 'scheduled';
+  // The status often lags: an actual take-off or landing time is the stronger signal.
+  if (out.act_in && !['cancelled', 'diverted'].includes(out.status)) out.status = 'landed';
+  else if (out.act_out && out.status === 'scheduled') out.status = 'departed';
   if (f.departure?.delay && out.sched_out && !out.est_out) out.est_out = new Date(Date.parse(out.sched_out) + f.departure.delay * 60000).toISOString();
   return { found: true, data: out };
 }
@@ -1533,7 +1536,8 @@ function vm(f) {
   const seenNearDest = f.pos_lat != null && f.pos_at && goalPt && distanceKm([f.pos_lat, f.pos_lon], goalPt) < 40 && (f.pos_alt || 0) < 12000
     && now - Date.parse(f.pos_at) > 12 * 60000;
   const assumedLanded = f.status === 'departed' && !f.act_in && (seenNearDest || (arr && now > Date.parse(arr) + 30 * 60000 && !posFresh));
-  const inAir = f.status === 'departed' && !assumedLanded;
+  const landedKnown = !!f.act_in && ['scheduled', 'departed'].includes(f.status);
+  const inAir = f.status === 'departed' && !assumedLanded && !landedKnown;
   const delay = !f.act_out && f.est_out && f.sched_out ? Math.round((Date.parse(f.est_out) - Date.parse(f.sched_out)) / 60000) : 0;
   // Position. A tracker sighting from the last 15 min is shown as is. Otherwise, while the plane is known to be
   // flying (the flight data says so, or a tracker saw it take off), estimate where it should be: from where it was
@@ -1558,12 +1562,12 @@ function vm(f) {
   // Past its expected arrival but seen flying recently (a delay): show the last sighting rather than nothing.
   if (!pos && inAir && seen && seen.alt > 0) pos = seen;
   // Departure time has passed but nothing shows the plane took off: it may be delayed on the ground.
-  const notOff = !inAir && !['landed', 'cancelled', 'diverted'].includes(f.status) && !assumedLanded && dep && now > Date.parse(dep) + 15 * 60000;
+  const notOff = !inAir && !['landed', 'cancelled', 'diverted'].includes(f.status) && !assumedLanded && !landedKnown && dep && now > Date.parse(dep) + 15 * 60000;
 
   let statusKey = 'ok', label = 'On schedule', cls = 'st-ok';
   if (f.status === 'cancelled') [statusKey, label, cls] = ['cancelled', 'Cancelled', 'st-bad'];
   else if (f.status === 'diverted') [statusKey, label, cls] = ['diverted', 'Diverted', 'st-bad'];
-  else if (f.status === 'landed' || assumedLanded) [statusKey, label, cls] = ['landed', V ? 'Diverted' : 'Landed', V ? 'st-bad' : 'st-ok'];
+  else if (f.status === 'landed' || assumedLanded || landedKnown) [statusKey, label, cls] = ['landed', V ? 'Diverted' : 'Landed', V ? 'st-bad' : 'st-ok'];
   else if (inAir) [statusKey, label, cls] = ['air', V ? 'Diverting' : 'In the air', V ? 'st-bad' : 'st-air'];
   else if (f.status === 'pending' || !dep) [statusKey, label, cls] = ['pending', 'Waiting for times', 'st-idle'];
   else if (delay >= 15) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
@@ -1756,12 +1760,15 @@ function changesFor(key, c, data) {
   const was = c.data || null;
   const ch = {};
   if (was) {
-    for (const kf of ['act_out', 'act_in']) if (!data[kf] && was[kf]) data[kf] = was[kf];
+    for (const kf of ['act_out', 'act_in', 'eta_live', 'diverted_to', 'aircraft_reg']) if (!data[kf] && was[kf]) data[kf] = was[kf];
     const rank = { scheduled: 1, departed: 2, diverted: 3, landed: 4, cancelled: 5 };
     if ((rank[was.status] || 0) > (rank[data.status] || 0)) data.status = was.status;
     if (!data.position && was.position && data.status === 'departed') data.position = was.position;
     if (!data.gate_out && was.gate_out) data.gate_out = was.gate_out;
   }
+  // A known landing time means it has landed, whatever the status says.
+  if (data.act_in && ['scheduled', 'departed'].includes(data.status)) { data.status = 'landed'; data.position = null; }
+  if (data.status === 'landed') delete data.eta_live;
   const now = nowIso();
   const evs = describeChanges(was, data).map((e) => ({ ...e, at: now }));
   ch.data = data;
@@ -1822,7 +1829,7 @@ async function lookupFlightNow(key, { force = false } = {}) {
 }
 
 function inAirWindow(d, now) {
-  if (!d || ['landed', 'cancelled'].includes(d.status)) return false;
+  if (!d || d.act_in || ['landed', 'cancelled'].includes(d.status)) return false;
   const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
   return !isNaN(dep) && now >= dep - 20 * 60000 && now <= (isNaN(arr) ? dep + 18 * 3600e3 : arr + 90 * 60000);
 }

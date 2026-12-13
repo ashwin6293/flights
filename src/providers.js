@@ -91,6 +91,9 @@ export async function aviationstack(ident, date, key) {
   }
   const st = f.flight_status;
   out.status = st === 'cancelled' ? 'cancelled' : st === 'diverted' ? 'diverted' : st === 'landed' ? 'landed' : st === 'active' ? 'departed' : 'scheduled';
+  // The status often lags: an actual take-off or landing time is the stronger signal.
+  if (out.act_in && !['cancelled', 'diverted'].includes(out.status)) out.status = 'landed';
+  else if (out.act_out && out.status === 'scheduled') out.status = 'departed';
   if (f.departure?.delay && out.sched_out && !out.est_out) out.est_out = new Date(Date.parse(out.sched_out) + f.departure.delay * 60000).toISOString();
   return { found: true, data: out };
 }
