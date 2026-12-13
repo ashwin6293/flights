@@ -6,6 +6,7 @@ const $toast = document.getElementById('toast');
 const $file = document.getElementById('file-input');
 const IST = 'Asia/Kolkata';
 const AVS_CAP = 95;               // per key; the free plan is 100 a month
+const FR24_CAP = 27000;           // Flightradar24 credits a month; the Explorer plan has 30,000
 const ALERT_KINDS = ['time', 'gate', 'takeoff', 'landed', 'cancelled', 'diverted', 'baggage'];
 // SHA-256 of the developer password (the password itself is not stored in the app).
 const DEV_HASH = '72d1b5da6eeaf1789df86487da50ad5e9dadb5ffaecb56b6de592aa286c9c1b8';
@@ -122,6 +123,7 @@ function flightRow(fid, flid, f) {
     status: c.data ? d.status : 'pending',
     gate_out: d.gate_out, terminal_out: d.terminal_out, gate_in: d.gate_in, terminal_in: d.terminal_in, baggage: d.baggage, aircraft: d.aircraft,
     pos_lat: p ? p.lat : null, pos_lon: p ? p.lon : null, pos_alt: p ? p.alt : null, pos_speed: p ? p.speed : null, pos_heading: p ? p.heading : null, pos_at: p ? p.at : null,
+    pos_est: !!(p && p.est), pos_src: p ? p.src || null : null,
     people: (f.people || []).map((pid) => ({ id: pid, seat: (f.seats || {})[pid] || null })),
     checked_at: c.fetchedAt || null, notice: c.notice || null, lookup_note: c.note || null,
     pos_note: c.posNote || null, pos_checked: c.posCheckedAt || null, pos_how: (c.adsb && c.adsb.how) || null, pos_cs: (c.adsb && c.adsb.cs) || null,
@@ -155,10 +157,12 @@ function vm(f) {
   // Position. A tracker sighting from the last 15 min is shown as is. Otherwise, while the plane is known to be
   // flying (the flight data says so, or a tracker saw it take off), estimate where it should be: from where it was
   // last seen (or the departure airport) towards the destination, by time. Like Flightradar24 / FlightAware.
-  const seen = f.pos_lat != null && f.pos_at ? { lat: f.pos_lat, lon: f.pos_lon, alt: f.pos_alt, speed: f.pos_speed, at: f.pos_at } : null;
+  const seen = f.pos_lat != null && f.pos_at ? { lat: f.pos_lat, lon: f.pos_lon, alt: f.pos_alt, speed: f.pos_speed, at: f.pos_at, src: f.pos_src } : null;
   const seenMins = seen ? (now - Date.parse(seen.at)) / 60000 : Infinity;
   let pos = null;
-  if (inAir && seen && seenMins <= 15) pos = seen;
+  // Flightradar24's own estimate (outside its coverage) is shown as an estimate, at the place it gives.
+  if (inAir && seen && seenMins <= 15 && f.pos_est) pos = { lat: seen.lat, lon: seen.lon, estimated: true, byFr24: true, seenAt: null, seenPt: null };
+  else if (inAir && seen && seenMins <= 15) pos = seen;
   else if (inAir && oPt && dPt && arr) {
     const seenAir = seen && seen.alt > 0 ? seen : null;
     const from = seenAir ? { lat: seenAir.lat, lon: seenAir.lon } : { lat: oPt[0], lon: oPt[1] };
@@ -296,6 +300,21 @@ function statusDue(key, now) {
   const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
   const slots = [dep - 4 * 3600e3, dep - 90 * 60000, dep - 15 * 60000, arr + 20 * 60000].filter((t) => !isNaN(t));
   return slots.some((t) => last < t && t <= now);
+}
+
+// Flightradar24 through the relay, counting credits and stopping at FR24_CAP for the month.
+// Out of credits (402) or a rejected key (401/403) pauses it until next month; the free networks take over.
+const fr24Ready = () => {
+  const m = monthKey();
+  return !!(S.config && S.config.fr24Url) && !((S.config.fr24Off || {})[m]) && (((S.usage || {})[m] || {}).fr24 || 0) < FR24_CAP;
+};
+async function fr24Try(ident) {
+  if (!fr24Ready()) return null;
+  const m = monthKey();
+  const res = await fr24Position(S.config.fr24Url, ident);
+  if (res.credits) await S.db.update('meta/usage', { [`${m}.fr24`]: INC(res.credits) }).catch(() => {});
+  if ([401, 402, 403].includes(res.status)) await S.db.update('meta/config', { [`fr24Off.${m}`]: res.status }).catch(() => {});
+  return res.reached ? res : null;
 }
 
 // Try each Aviationstack key in turn; a key that is used up or rejected is skipped for the rest of the month.
@@ -443,7 +462,10 @@ async function updatePosition(key, now) {
     if (o.adsb.cs) exclude.push(o.adsb.cs);
   }
   const airline = (cs && /^[A-Z]{3}/.test(cs) && cs.slice(0, 3)) || null;
-  const r = await findPlane({ hex: (c.adsb && c.adsb.hex) || d.hex || null, callsign: cs, airline, from, to, expect, exclude });
+  // Flightradar24 first when it is set up (looked up by flight number, so no callsign mix-ups); the free networks otherwise.
+  const fr = await fr24Try(c.ident);
+  const r = fr && fr.pos ? { pos: fr.pos, hex: fr.hex, cs: fr.cs, how: 'fr24', reached: true }
+    : await findPlane({ hex: (c.adsb && c.adsb.hex) || d.hex || null, callsign: cs, airline, from, to, expect, exclude });
   const p = r.pos;
   ch.posNote = p ? null : r.reached ? 'Not seen by the free tracking networks yet' : "Couldn't reach the free tracking networks from this phone";
   if (p) {
@@ -741,12 +763,12 @@ function liveBox(v, { page = false, flight = null } = {}) {
   let state, main, sub = [];
   if (p && p.estimated) {
     state = 'est'; main = 'Estimated location';
-    sub.push(page ? estSeenText(v) : p.seenAt ? `Last updated ${fmt(p.seenAt)} IST` : 'No live update yet');
+    sub.push(p.byFr24 ? 'Estimated by Flightradar24' : page ? estSeenText(v) : p.seenAt ? `Last updated ${fmt(p.seenAt)} IST` : 'No live update yet');
   } else if (p && p.at) {
     const mins = minsAgo(p.at);
     state = mins <= 10 ? 'fresh' : 'stale';
     main = `Location updated ${ago(p.at)}`;
-    sub.push(`at ${fmt(p.at)} IST`);
+    sub.push(`at ${fmt(p.at)} IST${p.src === 'fr24' ? ' · Flightradar24' : ''}`);
     if (v.bestMatch) sub.push(page ? `<button class="info-link" data-act="why-match" aria-expanded="${!!S.whyMatch}">Best match <span aria-hidden="true">ⓘ</span></button>` : 'best match');
   } else {
     state = 'none';
@@ -1273,6 +1295,11 @@ function renderSettings() {
         ${[0, 1, 2].map((i) => `<div><label class="f" for="key${i}">${i === 0 ? 'Main key' : 'Backup key ' + i}</label>
           <input class="input" id="key${i}" name="key${i}" value="${esc((keys[i] && keys[i].key) || '')}" autocomplete="off" spellcheck="false" style="font-size:13px">
           ${keys[i] && keys[i].key ? `<div class="muted" style="font-size:11px;margin-top:4px">${usedRow(i)} of ${AVS_CAP} used this month${ex[i] ? ' · <b style="color:var(--bad-fg)">used up / not working, skipped until next month</b>' : ''}</div>` : ''}</div>`).join('')}
+        <div><label class="f" for="fr24url">Flightradar24 relay address</label>
+          <input class="input" id="fr24url" name="fr24url" value="${esc((S.config && S.config.fr24Url) || '')}" placeholder="https://….workers.dev" autocomplete="off" spellcheck="false" inputmode="url" style="font-size:13px">
+          <div class="muted" style="font-size:11px;margin-top:4px">${S.config && S.config.fr24Url
+            ? `${Number((((S.usage || {})[m] || {}).fr24) || 0).toLocaleString('en-IN')} of ${FR24_CAP.toLocaleString('en-IN')} credits used this month${((S.config.fr24Off || {})[m]) ? ` · <b style="color:var(--bad-fg)">paused until next month (${((S.config.fr24Off || {})[m]) === 402 ? 'out of credits' : 'key rejected'})</b>` : ''}`
+            : 'Optional. Live positions from Flightradar24, used before the free networks.'}</div></div>
         <button class="btn primary block" type="submit">Save keys</button>
         ${Object.keys(ex).length ? '<button type="button" class="btn small block" data-act="reset-keys">Try skipped keys again</button>' : ''}
         <details><summary class="muted" style="font-weight:800;cursor:pointer">Firestore rules (for setup)</summary>
@@ -1608,7 +1635,10 @@ document.addEventListener('submit', async (e) => {
     }
     if (form.id === 'keys-form') {
       const keys = [0, 1, 2].map((i) => ({ key: form['key' + i].value.trim() })).filter((k) => k.key);
-      await S.db.ensure('meta/config', { keys });
+      const fr24Url = form.fr24url.value.trim().replace(/\/+$/, '');
+      if (fr24Url && !/^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(fr24Url)) return toast('The relay address should start with https://');
+      await S.db.ensure('meta/config', { keys, fr24Url });
+      if (fr24Url) await S.db.update('meta/config', { [`fr24Off.${monthKey()}`]: DELETE }).catch(() => {});
       await S.db.update('meta/config', { [`exhausted.${monthKey()}`]: DELETE }).catch(() => {});
       toast('Keys saved for every family');
       for (const key of Object.keys(trackedFlights())) { const c = S.cache[key]; if (c && !c.data) await S.db.update(`flightCache/${key}`, { fetchedAt: DELETE, note: DELETE }); }

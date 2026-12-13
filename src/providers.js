@@ -166,6 +166,32 @@ export function along(a, b, f) { // point a fraction f of the way from a to b (g
   return { lat: deg(Math.atan2(z, Math.hypot(x, y))), lon: deg(Math.atan2(y, x)) };
 }
 
+// Flightradar24 (paid). Called through the family's own relay, which holds the private key.
+// Returns { reached, pos, hex, cs, credits, status }: credits = what the call cost (8 per flight returned, 1 if none).
+export async function fr24Position(relay, ident) {
+  const want = String(ident).toUpperCase().replace(/\s+/g, '');
+  let res;
+  try { res = await fetch(`${String(relay).replace(/\/+$/, '')}/positions?flights=${encodeURIComponent(want)}`, { cache: 'no-store' }); }
+  catch { return { reached: false }; }
+  if (!res.ok) return { reached: true, status: res.status, credits: 0 };
+  let data;
+  try { data = await res.json(); } catch { return { reached: true, status: 502, credits: 0 }; }
+  const list = (data.data || []).filter((x) => typeof x.lat === 'number');
+  const credits = list.length ? 8 * list.length : 1;
+  const f = list.find((x) => String(x.flight || '').toUpperCase().replace(/\s+/g, '') === want) || (list.length === 1 ? list[0] : null);
+  if (!f) return { reached: true, pos: null, credits };
+  const alt = Number(f.alt || 0), gs = Number(f.gspeed || 0);
+  const onGround = alt <= 0 && gs < 60;
+  const at = f.timestamp && !isNaN(Date.parse(f.timestamp)) ? new Date(f.timestamp).toISOString() : new Date().toISOString();
+  return {
+    reached: true, credits,
+    pos: { lat: f.lat, lon: f.lon, onGround, alt: onGround ? 0 : Math.round(alt), speed: Math.round(gs * 1.852),
+      heading: f.track != null ? Math.round(f.track) : null, at, fresh: Date.now() - Date.parse(at) < 600000,
+      est: f.source === 'ESTIMATED', src: 'fr24' },
+    hex: f.hex ? String(f.hex).toLowerCase() : null, cs: f.callsign ? String(f.callsign).trim() : null,
+  };
+}
+
 // Find the plane for a flight:
 //  1. by its transponder code (hex) if we matched it earlier,
 //  2. by callsign (e.g. IGO7293),

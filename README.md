@@ -159,6 +159,17 @@ To get another free key: sign up at https://aviationstack.com/signup/free with a
 
 ---
 
+## Flightradar24 live positions (optional, paid)
+
+With a Flightradar24 API key (Explorer plan, $9/month), the app gets plane positions from Flightradar24 first, looked up by flight number, and falls back to the free networks when it can't. The key never goes into the app: it sits in a small free Cloudflare Worker (the relay) that only this site can call.
+
+1. Flightradar24 API: subscribe at https://fr24api.flightradar24.com, keep **Automatic credit top-up** off, and create a token under **Manage access keys**.
+2. Cloudflare (free, no card): **Workers & Pages → Create → Create Worker**, name it (e.g. `family-flights-relay`), **Deploy**, then **Edit code**, paste `relay/worker.js` from this repo, and **Deploy**.
+3. In the worker: **Settings → Variables and Secrets → Add**, type **Secret**, name `FR24_TOKEN`, value = the Flightradar24 token, then **Deploy**.
+4. In the app: **Settings → Developer options → Flightradar24 relay address** = the worker's address (`https://….workers.dev`), then **Save keys**.
+
+The app counts credits (8 per flight found, 1 when none) and stops at 27,000 a month. If Flightradar24 says the credits are used up or the key is rejected, it pauses until the next month and the free networks take over. Developer options shows the credits used.
+
 ## Families
 
 - **More than one family:** one phone can join several families. The top left shows the family name when you're in one family, or **All families ▾** when you're in more. Tap it to view one family or all of them.
@@ -208,6 +219,7 @@ This is set up for family and friends, not a public app. Things to know:
 - `manifest.json` and `icon-192.png` / `icon-512.png` make it installable as an app (PWA).
 - `data/airports.json` has airport names, locations and time zones. `data/geo.json` has borders and place names for "Over …".
 - `vendor/` holds the map (Leaflet) and the barcode reader (ZXing).
+- `relay/worker.js` is the Cloudflare Worker for Flightradar24 (see above).
 - `src/` and `build.py` are only for editing: change files in `src/`, then run `python3 build.py` to rebuild `index.html`.
 
 Credits: Leaflet (BSD-2), ZXing (Apache-2.0), Natural Earth (public domain), mwgg/Airports (MIT). Maps © OpenStreetMap contributors.
