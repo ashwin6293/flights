@@ -1859,10 +1859,12 @@ async function lookupTimes(key, c, { force = false } = {}, first = false) {
   } catch (e) {
     changes.note = e.message;
     await saveCache(key, changes);
+    track('Flight details lookup failed', { ...flightProps(c.ident), reason: e.message });
     if (force) toast(e.message, 6000);
     return;
   }
   if (!result.found) {
+    if (c.date <= todayKey()) track('Flight not found', { ...flightProps(c.ident), date: c.date });
     changes.note = c.date > todayKey() ? 'Times appear on the day of travel' : `Couldn't find ${pretty(c.ident)} on ${dayLabel(c.date)} yet. Check the flight number.`;
     await saveCache(key, changes);
     return;
@@ -1916,6 +1918,7 @@ async function updatePositionNow(key, now) {
   const r = fr && fr.pos ? { pos: fr.pos, hex: fr.hex, cs: fr.cs, how: 'fr24', reached: true, eta: fr.eta, dest: fr.dest, type: fr.type, reg: fr.reg }
     : await findPlane({ hex: (c.adsb && c.adsb.hex) || d.hex || null, callsign: cs, airline, from, to, expect, exclude });
   const p = r.pos;
+  if (!p && !r.reached) track('Trackers not reachable', flightProps(c.ident));
   ch.posNote = p ? null : r.reached ? 'Not seen by the free tracking networks yet' : "Couldn't reach the free tracking networks from this phone";
   if (p) {
     ch.adsb = { hex: r.hex || null, cs: r.cs || null, how: r.how === 'hex' && c.adsb ? c.adsb.how : r.how };
@@ -2026,7 +2029,7 @@ async function showNotification(title, body, key) {
   try {
     const reg = await navigator.serviceWorker.getRegistration();
     const target = flightLink(key);
-    if (reg) return reg.showNotification(title, { body, tag: 'flight-' + key, data: { url: location.pathname + target } });
+    if (reg) return reg.showNotification(title, { body, tag: 'flight-' + key, data: { url: location.pathname + target + (target.includes('?') ? '&' : '?') + 'from=alert' } });
     new Notification(title, { body });
   } catch { toast(`${title}: ${body}`, 6000); }
 }
@@ -2145,12 +2148,63 @@ function setNav(active) {
     <a href="#/people" class="${active === 'people' ? 'on' : ''}">${ICON.people}People</a></div>`;
 }
 
+// ---------------- Usage tracking (PostHog) ----------------
+// Sends what people open and do to PostHog (Activity tab, CSV export). People appear by name
+// ("Ashi · The Babies"). Recordings hide every word on screen. Only runs on the live site.
+const PH_TOKEN = 'phc_CfhNrRgfFRj3WSYKRomFP6Rzan2C3FaQuNiRQGsaq6xH', PH_HOST = 'https://us.i.posthog.com';
+const PH_ON = location.hostname === 'ashwin6293.github.io' || location.search.includes('phtest');
+const ph = { q: [], ready: false, who: null, screen: '' };
+function phLoad() {
+  if (!PH_ON) return;
+  const s = document.createElement('script');
+  s.src = 'vendor/posthog.js'; s.async = true;
+  s.onload = () => {
+    const P = window.posthog; if (!P) return;
+    try {
+      P.init(PH_TOKEN, {
+        api_host: PH_HOST, defaults: '2026-01-30',
+        autocapture: false, capture_pageview: false, capture_pageleave: false, capture_performance: false, capture_dead_clicks: false,
+        enable_heatmaps: true, person_profiles: 'identified_only',
+        session_recording: { maskAllInputs: true, maskTextSelector: '*' },
+        ...(location.search.includes('phtest') ? { opt_out_useragent_filter: true } : {}), // automated tests only
+      });
+      ph.ready = true; phIdentify();
+      for (const [n, pr] of ph.q.splice(0)) P.capture(n, pr);
+    } catch (e) { console.warn('tracking off', e); }
+  };
+  document.head.appendChild(s);
+}
+function track(name, props = {}) {
+  if (!PH_ON) return;
+  const base = { screen: ph.screen || undefined, installed: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true };
+  try { if (ph.ready) window.posthog.capture(name, { ...base, ...props }); else if (ph.q.length < 100) ph.q.push([name, { ...base, ...props }]); } catch {}
+}
+// Who this phone is: the person it picked in each family, e.g. "Ashi · The Babies".
+function phIdentify() {
+  if (!ph.ready || !S.uid) return;
+  const names = famList().map((f) => { const p = personOf(f.fid, myPersonId(f.fid)); return p ? `${p.name} · ${f.name}` : null; }).filter(Boolean);
+  const who = names.join(', ');
+  if (ph.who === who) return;
+  const props = { name: who || 'Not in a family yet', families: famList().map((f) => f.name).join(', ') };
+  try { if (ph.who === null) window.posthog.identify(S.uid, props); else window.posthog.setPersonProperties(props); } catch {}
+  ph.who = who;
+}
+// One "Opened screen" per screen visit (not per redraw).
+function trackScreen(name, props = {}) {
+  const key = name + '|' + location.hash.split('?')[0];
+  if (ph.screen === name && ph.lastKey === key) return;
+  ph.screen = name; ph.lastKey = key;
+  track('Opened screen', { screen: name, ...props });
+}
+const flightProps = (ident, from, to) => ({ flight: pretty(ident), airline: (ident || '').slice(0, 2), route: from && to ? `${from}-${to}` : undefined });
+
 function route() {
   cleanup();
+  phIdentify();
   const [path, query = ''] = location.hash.replace(/^#/, '').split('?');
   const params = new URLSearchParams(query);
   try {
-    if (path === '/how' && !myFamilyIds().length) return renderHow();
+    if (path === '/how' && !myFamilyIds().length) return (trackScreen('How to use'), renderHow());
     if (!S.db) {
       // First visit: Create / Join (or an invite link) needs the shared database, so connect first.
       if ((path === '/create' || path === '/join') && CONFIG_OK()) {
@@ -2160,25 +2214,26 @@ function route() {
         });
         return;
       }
-      return renderWelcome();
+      return (trackScreen('Welcome'), renderWelcome());
     }
-    if (path === '/create') return renderCreate();
-    if (path === '/join') return renderJoin(params.get('f') || '', params.get('k') || '');
-    if (path.startsWith('/whoami/')) return renderWhoAmI(path.split('/')[2]);
-    if (path === '/settings') return renderSettings();
+    if (path === '/create') return (trackScreen('Create family'), renderCreate());
+    if (path === '/join') return (trackScreen('Join family', { via: params.get('k') ? 'invite link with code' : params.get('f') ? 'invite link' : 'typed' }), renderJoin(params.get('f') || '', params.get('k') || ''));
+    if (path.startsWith('/whoami/')) return (trackScreen('Pick who you are'), renderWhoAmI(path.split('/')[2]));
+    if (path === '/settings') return (trackScreen('Settings'), renderSettings());
     const ids = myFamilyIds();
-    if (!ids.length) return renderWelcome();
+    if (!ids.length) return (trackScreen('Welcome'), renderWelcome());
     if (ids.some((fid) => !S.fams[fid] || S.fams[fid].doc === undefined)) { $app.innerHTML = '<div class="center"><p class="muted">Loading…</p></div>'; setNav(null); return; }
     if (path.startsWith('/flight/')) return renderDetail(path.split('/')[2], path.split('/')[3]);
-    if (path === '/add') return renderAdd();
-    if (path === '/scan') return renderScan();
-    if (path === '/confirm') return renderConfirm();
-    if (path === '/people') return renderPeople();
+    if (path === '/add') return (trackScreen('Add flight'), renderAdd());
+    if (path === '/scan') return (trackScreen('Scan boarding pass'), renderScan());
+    if (path === '/confirm') return (trackScreen('Confirm boarding pass'), renderConfirm());
+    if (path === '/people') return (trackScreen('People'), renderPeople());
     if (params.get('p')) {
       const pid = params.get('p');
       const p = famList().flatMap((f) => peopleOf(f.fid)).find((x) => x.id === pid);
       if (p) S.filter = p.is_guest ? 'guests' : personKey(p);
     }
+    trackScreen('Home');
     return renderHome();
   } catch (e) {
     console.error(e);
@@ -2422,6 +2477,7 @@ function renderDetail(fid, flid) {
   if (!raw) { toast('That flight was removed'); return go('#/'); }
   const flight = flightRow(fid, flid, raw);
   const v = vm(flight);
+  trackScreen('Flight page', { ...flightProps(raw.ident, flight.origin, flight.dest), status: v.label, opened_from: new URLSearchParams(location.hash.split('?')[1] || '').get('from') || 'app' });
   // Opening the flight marks its change tags as seen on this phone.
   if (v.tags.some((t) => t.isNew)) { S.seen[v.key] = nowIso(); saveSeen(); }
   document.title = `${v.code} · Family Flights`;
@@ -2546,6 +2602,7 @@ async function addFlight({ fid, ident, date, people, seats = {}, source = 'manua
   if (existing) {
     const [flid, x] = existing;
     await S.db.update(`families/${fid}`, { [`flights.${flid}.people`]: [...new Set([...(x.people || []), ...people])], [`flights.${flid}.seats`]: { ...(x.seats || {}), ...seats } });
+    track('Added flight', { ...flightProps(id0, from, to), date, method: source === 'scan' ? 'boarding pass' : 'flight number', travellers: people.length, already_there: true, family: f.name });
     return { fid, id: flid, merged: true };
   }
   const flid = newId(8);
@@ -2559,6 +2616,7 @@ async function addFlight({ fid, ident, date, people, seats = {}, source = 'manua
   // Today's flights are looked up straight away by the regular check (see statusDue);
   // the shared cache means a flight another family already tracks costs nothing.
   setTimeout(refreshDue, 600);
+  track('Added flight', { ...flightProps(id0, from, to), date, method: source === 'scan' ? 'boarding pass' : 'flight number', travellers: people.length, family: f.name });
   return { fid, id: flid, merged: false };
 }
 
@@ -2948,6 +3006,7 @@ async function createFamily(form) {
     const pid = newId(6);
     const fid = await S.db.createFamily({ name, code, people: { [pid]: { name: me, guest: false, color: PALETTE[0], createdAt: nowIso() } } });
     setMyFamilyIds([...myFamilyIds(), fid]);
+    track('Created family', { family: name });
     S.current = fid; ls.set('ff_current', fid); S.peopleFam = fid; S.showPersonForm = true;
     watchFamily(fid);
     toast(`${name} created. Share the name and code with your family.`, 6000);
@@ -2975,6 +3034,7 @@ async function joinFamily(form) {
     await S.db.joinFamily(found.familyId, code);
     ls.set('ff_join_tries', null);
     setMyFamilyIds([...myFamilyIds(), found.familyId]);
+    track('Joined family', { family: found.name, via: form.dataset.invite ? 'invite link' : 'typed code' });
     S.current = found.familyId; ls.set('ff_current', found.familyId); S.peopleFam = found.familyId;
     watchFamily(found.familyId);
     toast(`Welcome to ${found.name}`);
@@ -3055,6 +3115,12 @@ document.addEventListener('click', async (e) => {
   if (el.tagName === 'A') return;
   e.preventDefault();
   try {
+    // Taps worth knowing about (what was tapped, on which screen).
+    const TAPS = { filter: 'Used person filter', theme: 'Changed theme', 'set-theme': 'Changed theme', 'pick-family': 'Switched family view', refresh: 'Tapped Check now', 'refresh-card': 'Tapped Check now', 'why-match': 'Opened Best match info', invite: 'Shared invite', install: 'Tapped Install app', 'alerts-on': 'Tapped Turn on alerts', 'edit-travellers': 'Started editing travellers', upload: 'Tapped Upload boarding pass', 'remove-flight': 'Tapped Remove flight', 'remove-member': 'Tapped Remove member', 'make-admin': 'Made someone admin', 'change-code': 'Tapped Change code', 'leave-family': 'Tapped Leave family', 'delete-family': 'Tapped Delete family', 'i-am': 'Picked who they are' };
+    if (TAPS[act]) {
+      const ck = (act === 'refresh-card' || act === 'refresh') && S.cache[id];
+      track(TAPS[act], { ...(ck ? flightProps(ck.ident, ck.data && ck.data.origin, ck.data && ck.data.dest) : {}), ...(act === 'filter' ? { person: el.textContent.trim() } : {}), ...(act === 'set-theme' || act === 'theme' ? { theme: el.dataset.theme || (S.theme === 'dark' ? 'warm' : 'dark') } : {}) });
+    }
     switch (act) {
       case 'toggle-menu': S.menuOpen = !S.menuOpen; return route();
       case 'pick-family': S.current = id; ls.set('ff_current', id); S.menuOpen = false; S.filter = 'all'; return route();
@@ -3179,6 +3245,7 @@ document.addEventListener('click', async (e) => {
       }
       case 'alerts-on': {
         const r = await Notification.requestPermission();
+        track('Alerts permission answered', { result: r });
         toast(r === 'granted' ? 'Alerts turned on' : 'Alerts were not allowed');
         return renderSettings();
       }
@@ -3252,7 +3319,12 @@ document.addEventListener('click', (e) => {
 }, true);
 // Every minute: fetch what's due, and refresh the "lands in" / "updated … ago" text.
 setInterval(() => { refreshDue(); const p = location.hash.replace(/^#/, '').split('?')[0]; if (!document.hidden && (p === '/' || p === '') && S.ready && !S.menuOpen) route(); }, 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDue({ positions: true }); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { ph.hiddenAt = Date.now(); return; }
+  if (ph.hiddenAt && Date.now() - ph.hiddenAt > 30 * 60000) { ph.screen = ''; track('Opened app', { resumed: true }); route(); }
+  refreshDue({ positions: true });
+});
+addEventListener('appinstalled', () => track('Installed app'));
 // "Check now" appears once the location is 2 minutes old, without redrawing the screen.
 setInterval(() => { for (const b of document.querySelectorAll('[data-ready-at]')) b.hidden = Date.now() < Number(b.dataset.readyAt); }, 10000);
 
@@ -3263,6 +3335,7 @@ function startWatching() {
   S.db.ensure('meta/usage', { createdAt: S.usage.createdAt || nowIso() }).catch(() => {});
   for (const fid of myFamilyIds()) watchFamily(fid);
   S.ready = true;
+  track('Opened app', { families: myFamilyIds().length, platform: /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer' });
   setTimeout(() => refreshDue({ positions: true }), 1500); // the app was just opened
 }
 
@@ -3326,6 +3399,7 @@ document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.ma
 if (location.search.includes('debug')) window.__ff = { S, startDemo, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote, statusDue };
 
 (async function boot() {
+  phLoad();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   // Android/desktop Chrome: keep the install prompt so Settings can offer an Install button.
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; if (location.hash.startsWith('#/settings')) route(); });
