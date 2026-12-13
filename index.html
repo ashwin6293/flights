@@ -2169,7 +2169,8 @@ function phLoad() {
         ...(location.search.includes('phtest') ? { opt_out_useragent_filter: true } : {}), // automated tests only
       });
       ph.ready = true; phIdentify();
-      for (const [n, pr] of ph.q.splice(0)) P.capture(n, pr);
+      // Visitors who never sign in (welcome screen) are sent anonymously after 8 s.
+      setTimeout(() => { if (!ph.identified) { ph.identified = true; phFlush(); } }, 8000);
     } catch (e) { console.warn('tracking off', e); }
   };
   document.head.appendChild(s);
@@ -2177,24 +2178,32 @@ function phLoad() {
 function track(name, props = {}) {
   if (!PH_ON) return;
   const base = { screen: ph.screen || undefined, installed: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true };
-  try { if (ph.ready) window.posthog.capture(name, { ...base, ...props }); else if (ph.q.length < 100) ph.q.push([name, { ...base, ...props }]); } catch {}
+  // Events wait until the app knows who this is, so every row carries the person's name.
+  if (ph.ready && ph.identified) { try { window.posthog.capture(name, { ...base, ...props }, { timestamp: new Date() }); } catch {} }
+  else if (ph.q.length < 100) ph.q.push([name, { ...base, ...props }, new Date()]);
+}
+function phFlush() {
+  for (const [n, pr, at] of ph.q.splice(0)) { try { window.posthog.capture(n, pr, { timestamp: at }); } catch {} }
 }
 // Who this phone is: the person it picked in each family, e.g. "Ashi · The Babies".
 function phIdentify() {
   if (!ph.ready || !S.uid) return;
+  // Wait until this phone's families have loaded, so the name is right first time.
+  if (myFamilyIds().some((fid) => !S.fams[fid] || S.fams[fid].doc === undefined)) return;
   const names = famList().map((f) => { const p = personOf(f.fid, myPersonId(f.fid)); return p ? `${p.name} · ${f.name}` : null; }).filter(Boolean);
   const who = names.join(', ');
   if (ph.who === who) return;
   const props = { name: who || 'Not in a family yet', families: famList().map((f) => f.name).join(', ') };
   try { if (ph.who === null) window.posthog.identify(S.uid, props); else window.posthog.setPersonProperties(props); } catch {}
   ph.who = who;
+  if (!ph.identified) { ph.identified = true; phFlush(); }
 }
 // One "Opened screen" per screen visit (not per redraw).
 function trackScreen(name, props = {}) {
   const key = name + '|' + location.hash.split('?')[0];
   if (ph.screen === name && ph.lastKey === key) return;
   ph.screen = name; ph.lastKey = key;
-  track('Opened screen', { screen: name, ...props });
+  track('Opened ' + name, { screen: name, ...props });
 }
 const flightProps = (ident, from, to) => ({ flight: pretty(ident), airline: (ident || '').slice(0, 2), route: from && to ? `${from}-${to}` : undefined });
 
