@@ -658,7 +658,17 @@ function route() {
   const [path, query = ''] = location.hash.replace(/^#/, '').split('?');
   const params = new URLSearchParams(query);
   try {
-    if (!S.db) return renderWelcome();
+    if (!S.db) {
+      // First visit: Create / Join (or an invite link) needs the shared database, so connect first.
+      if ((path === '/create' || path === '/join') && CONFIG_OK()) {
+        connectLive().then(() => route()).catch((e) => {
+          S.db = null; S.mode = null; ls.set('ff_mode', null);
+          renderWelcome(); toast(e.message, 7000);
+        });
+        return;
+      }
+      return renderWelcome();
+    }
     if (path === '/create') return renderCreate();
     if (path === '/join') return renderJoin(params.get('f') || '');
     if (path.startsWith('/whoami/')) return renderWhoAmI(path.split('/')[2]);
@@ -696,11 +706,11 @@ function famSwitcher() {
 // "trackers haven't seen it since 18:04 near Bangalore" / "trackers haven't seen it yet"
 function estSeenText(v) {
   const p = v.pos;
-  if (!p.seenAt) return "trackers haven't seen it yet, so this is where it should be";
+  if (!p.seenAt) return 'No live update yet, so this is where it should be';
   let near = '';
   if (p.seenPt && v.oPt && distanceKm(p.seenPt, v.oPt) < 60) near = ` near ${esc(v.oCity)}`;
   else if (p.seenPt && v.dPt && distanceKm(p.seenPt, v.dPt) < 60) near = ` near ${esc(v.dCity)}`;
-  return `trackers haven't seen it since ${fmt(p.seenAt)} IST${near}, so this is where it should be`;
+  return `Last updated ${fmt(p.seenAt)} IST${near}, so this is where it should be`;
 }
 
 // Shown when the plane was found by route rather than by its flight number.
@@ -731,7 +741,7 @@ function liveBox(v, { page = false, flight = null } = {}) {
   let state, main, sub = [];
   if (p && p.estimated) {
     state = 'est'; main = 'Estimated location';
-    sub.push(page ? estSeenText(v).replace(/^t/, 'T') : p.seenAt ? `Last seen by trackers at ${fmt(p.seenAt)} IST` : 'Not seen by trackers yet');
+    sub.push(page ? estSeenText(v) : p.seenAt ? `Last updated ${fmt(p.seenAt)} IST` : 'No live update yet');
   } else if (p && p.at) {
     const mins = minsAgo(p.at);
     state = mins <= 10 ? 'fresh' : 'stale';
