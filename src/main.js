@@ -238,7 +238,7 @@ function vm(f) {
   return {
     f, id: f.id, fid: f.fid, key: f.key, code: pretty(f.ident), airline: f.airline || '', o: f.origin || '???', d: f.dest || '???', oCity, dCity, oTz, dTz,
     dep, arr, depText: fmt(dep), arrText: fmt(arr), plus: dep && arr && dayKey(arr) > dayKey(dep) ? '+1' : '',
-    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos, tags, notOff,
+    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos, tags, notOff, posChecked: f.pos_checked || null,
     heading: pos && pos.estimated && dPt ? bearing([pos.lat, pos.lon], dPt) : f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
     track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id),
     notice: f.notice, note: waitNote, checkedAt: f.checked_at, bestMatch: f.pos_how === 'route' && !!pos && !pos.estimated, famNames: [fam(f.fid) ? fam(f.fid).name : ''],
@@ -506,8 +506,11 @@ async function refreshOne(key) {
   return msg.charAt(0).toUpperCase() + msg.slice(1);
 }
 
-// Every minute on any phone with the app open. Shared data means one lookup serves every family.
-async function refreshDue() {
+// Times: every minute while the app is on screen (lookups only when a slot is due).
+// Positions: only when the app is opened or brought back to the screen (and by Check now), from 20 min
+// before take-off until after landing, and not if any phone checked in the last 2 minutes.
+// Nothing runs while the app is in the background. Shared data means one lookup serves every family.
+async function refreshDue({ positions = false } = {}) {
   if (!S.db || !S.ready || S.refreshing || document.hidden) return;
   S.refreshing = true;
   try {
@@ -518,11 +521,11 @@ async function refreshDue() {
       if (!c || c.date > addDays(todayKey(), 1) || c.date < addDays(todayKey(), -1)) continue;
       if (statusDue(key, now)) await lookupFlight(key);
     }
-    if (S.mode !== 'demo') {
+    if (positions && S.mode !== 'demo') {
       for (const key of keys) {
         const c = S.cache[key];
         if (!c || !inAirWindow(c.data, now)) continue;
-        if (c.posCheckedAt && now - Date.parse(c.posCheckedAt) < 4.5 * 60000) continue;
+        if (c.posCheckedAt && now - Date.parse(c.posCheckedAt) < 2 * 60000) continue;
         await updatePosition(key, now);
       }
     }
@@ -699,7 +702,7 @@ function route() {
       return renderWelcome();
     }
     if (path === '/create') return renderCreate();
-    if (path === '/join') return renderJoin(params.get('f') || '');
+    if (path === '/join') return renderJoin(params.get('f') || '', params.get('k') || '');
     if (path.startsWith('/whoami/')) return renderWhoAmI(path.split('/')[2]);
     if (path === '/settings') return renderSettings();
     const ids = myFamilyIds();
@@ -784,10 +787,14 @@ function liveBox(v, { page = false, flight = null } = {}) {
     if (page && flight && flight.pos_note && v.statusKey === 'air') sub.push(esc(flight.pos_note));
   }
   if (page && p && v.checkedAt) sub.push(`times checked ${ago(v.checkedAt)}`);
+  // Last update = the newest of: the plane's position time, the last location check, the last times check.
+  const last = Math.max(...[p && !p.estimated ? p.at : null, v.statusKey === 'air' ? v.posChecked : null, state === 'none' ? v.checkedAt : null]
+    .filter(Boolean).map((t) => Date.parse(t)), 0);
+  const readyAt = last + 2 * 60000;
   return `<div class="live ${state}">
     <div class="live-info"><div class="live-main"><span class="dot" aria-hidden="true"></span>${esc(main)}</div>
       ${sub.length ? `<div class="live-sub">${sub.join(' · ')}</div>` : ''}</div>
-    <button class="check-btn" data-act="${page ? 'refresh' : 'refresh-card'}" data-id="${v.key}">${ICON.refresh}<span>Check now</span></button>
+    <button class="check-btn" data-act="${page ? 'refresh' : 'refresh-card'}" data-id="${v.key}" data-ready-at="${readyAt}"${Date.now() < readyAt ? ' hidden' : ''}>${ICON.refresh}<span>Check now</span></button>
   </div>${page && v.bestMatch && S.whyMatch ? whyMatchBox(flight, v) : ''}`;
 }
 
@@ -1361,9 +1368,21 @@ function renderCreate() {
     </form></div>`;
 }
 
-function renderJoin(prefill) {
+function renderJoin(prefill, linkCode = '') {
   setNav(null);
   if (!S.db) return connectLive().then(() => route()).catch((e) => toast(e.message, 6000));
+  if (/^\d{4}$/.test(linkCode) && prefill) {
+    // Opened from an invite link that carries the code: one tap to join.
+    $app.innerHTML = `<div class="screen">
+      <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>Join a family</h1></div>
+      <form class="stack" id="join-form" data-invite="1" novalidate>
+        <div class="panel" style="text-align:center"><div class="muted" style="font-weight:700">You're invited to</div>
+          <div style="font-size:20px;font-weight:var(--heavy);margin-top:4px">${esc(prefill)}</div></div>
+        <input type="hidden" name="name" value="${esc(prefill)}"><input type="hidden" name="code" value="${esc(linkCode)}">
+        <button class="btn primary block" type="submit">Join ${esc(prefill)}</button>
+      </form></div>`;
+    return;
+  }
   $app.innerHTML = `<div class="screen">
     <div class="bar"><a class="icon-btn" href="#/" aria-label="Back">${ICON.back}</a><h1>Join a family</h1></div>
     <form class="stack" id="join-form" novalidate>
@@ -1442,6 +1461,11 @@ async function joinFamily(form) {
       const n = tries.n + 1;
       ls.set('ff_join_tries', JSON.stringify({ n, until: n >= 5 ? Date.now() + 30000 * 2 ** (n - 5) : 0 }));
     }
+    if (e.code === 'wrong-code' && form.dataset.invite) {
+      // The code was changed after this link was sent.
+      renderJoin(form.name.value, '');
+      return toast('This invite link has expired. Ask for a new link, or enter the family code.', 7000);
+    }
     toast(e.message, 5000);
     btn.disabled = false; btn.textContent = 'Join';
   }
@@ -1479,8 +1503,13 @@ async function deleteFamily(fid, skipConfirm) {
 
 async function invite(fid) {
   const f = fam(fid);
-  const link = `${location.origin}${location.pathname}#/join?f=${encodeURIComponent(f.name)}`;
-  const text = `Join "${f.name}" on Family Flights to see our flights: ${link}\nAsk ${f.isAdmin ? 'me' : 'the family admin'} for the 4-digit code.`;
+  // Admins can read the code, so their links include it: whoever opens the link just taps Join.
+  // Changing the family code cancels every link sent before.
+  let code = null;
+  if (f.isAdmin) { try { code = S.codes[fid] || await S.db.getCode(fid); } catch { /* fall back to a link without it */ } }
+  const link = `${location.origin}${location.pathname}#/join?f=${encodeURIComponent(f.name)}${code ? `&k=${code}` : ''}`;
+  const text = code ? `Join "${f.name}" on Family Flights to see our flights: ${link}`
+    : `Join "${f.name}" on Family Flights to see our flights: ${link}\nAsk the family admin for the 4-digit code.`;
   if (navigator.share) return navigator.share({ title: 'Family Flights', text }).catch(() => {});
   await navigator.clipboard.writeText(text);
   toast('Invite copied. Paste it in WhatsApp.');
@@ -1683,7 +1712,9 @@ document.addEventListener('click', (e) => {
 }, true);
 // Every minute: fetch what's due, and refresh the "lands in" / "updated … ago" text.
 setInterval(() => { refreshDue(); const p = location.hash.replace(/^#/, '').split('?')[0]; if (!document.hidden && (p === '/' || p === '') && S.ready && !S.menuOpen) route(); }, 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDue(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDue({ positions: true }); });
+// "Check now" appears once the location is 2 minutes old, without redrawing the screen.
+setInterval(() => { for (const b of document.querySelectorAll('[data-ready-at]')) b.hidden = Date.now() < Number(b.dataset.readyAt); }, 10000);
 
 // ---------------- start ----------------
 function startWatching() {
@@ -1692,6 +1723,7 @@ function startWatching() {
   S.db.ensure('meta/usage', { createdAt: S.usage.createdAt || nowIso() }).catch(() => {});
   for (const fid of myFamilyIds()) watchFamily(fid);
   S.ready = true;
+  setTimeout(() => refreshDue({ positions: true }), 1500); // the app was just opened
 }
 
 async function connectLive() {
@@ -1751,7 +1783,7 @@ async function seedDemo() {
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
 // Test hook (only with ?debug in the address).
-if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm };
+if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm, liveBox };
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
