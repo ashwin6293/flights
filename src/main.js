@@ -34,6 +34,7 @@ const S = {
   devShown: ls.get('ff_dev_shown') === '1',   // developer options appear after tapping "Dark flight board" 10 times
   showSrc: ls.get('ff_show_src') === '1',     // show which service found the plane (developer option, this phone only)
   themeTaps: 0, themeTapAt: 0,
+  loading: new Set(),   // flights whose first details or first location check are still on the way
   codes: {},          // fid -> code (admins, after tapping Show)
 };
 
@@ -122,7 +123,7 @@ function flightRow(fid, flid, f) {
     id: flid, fid, key, ident: f.ident, flight_date: f.date, airline: wrongAirline ? null : d.airline || null,
     origin: d.origin || f.from || null, dest: d.dest || f.to || null,
     sched_out: d.sched_out || null, est_out: d.est_out || null, act_out: d.act_out || null, act_out_air: !!d.act_out_air,
-    sched_in: d.sched_in || null, est_in: d.est_in || null, act_in: d.act_in || null,
+    sched_in: d.sched_in || null, est_in: d.est_in || null, act_in: d.act_in || null, eta_live: d.eta_live || null,
     status: c.data ? d.status : 'pending',
     gate_out: d.gate_out, terminal_out: d.terminal_out, gate_in: d.gate_in, terminal_in: d.terminal_in, baggage: d.baggage, aircraft: d.aircraft, aircraft_reg: d.aircraft_reg || null, diverted_to: d.diverted_to || null,
     pos_lat: p ? p.lat : null, pos_lon: p ? p.lon : null, pos_alt: p ? p.alt : null, pos_speed: p ? p.speed : null, pos_heading: p ? p.heading : null, pos_at: p ? p.at : null,
@@ -196,6 +197,8 @@ function vm(f) {
   else if (f.status === 'pending' || !dep) [statusKey, label, cls] = ['pending', 'Waiting for times', 'st-idle'];
   else if (delay >= 15) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
   if (notOff && statusKey === 'ok') [label, cls] = ['Awaiting take-off', 'st-idle'];
+  // Loading: first details or first location check on the way, or a today's flight not looked up yet.
+  const loading = S.loading.has(f.key) || (statusKey === 'pending' && !f.checked_at && !f.lookup_note && f.flight_date <= todayKey() && f.flight_date >= addDays(todayKey(), -1));
 
   let progress = 0;
   if (inAir) {
@@ -231,6 +234,7 @@ function vm(f) {
   const finished = arr ? now > Date.parse(arr) + 2 * 3600e3 && !(inAir && posFresh) : f.flight_date < today;
   const group = finished ? 'past' : depKey > today ? 'upcoming' : 'today';
   if (finished && notOff) { [label, cls] = ['No live data', 'st-idle']; mid = ''; }
+  if (loading) { [label, cls] = ['Loading…', 'st-idle loading']; mid = 'Getting the latest details…'; }
 
   const daysAway = Math.round((Date.parse(f.flight_date) - Date.parse(today)) / 864e5);
   const waitNote = f.lookup_note || (daysAway >= 1 ? 'Times appear on the day of travel' : daysAway < 0 ? 'No times were saved for this flight' : 'Looking up times…');
@@ -249,7 +253,7 @@ function vm(f) {
   return {
     f, id: f.id, fid: f.fid, key: f.key, code: pretty(f.ident), airline: f.airline || '', o: f.origin || '???', d: f.dest || '???', oCity, dCity, oTz, dTz,
     dep, arr, depText: fmt(dep), arrText: fmt(arr), plus: dep && arr && dayKey(arr) > dayKey(dep) ? '+1' : '',
-    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos, tags, notOff, posChecked: f.pos_checked || null,
+    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos: loading ? null : pos, tags, notOff: loading ? false : notOff, loading, posChecked: f.pos_checked || null,
     heading: pos && pos.estimated && dPt ? bearing([pos.lat, pos.lon], dPt) : f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
     track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id),
     notice: f.notice, note: waitNote, checkedAt: f.checked_at, bestMatch: f.pos_how === 'route' && !!pos && !pos.estimated, famNames: [fam(f.fid) ? fam(f.fid).name : ''],
@@ -426,6 +430,12 @@ async function saveCache(key, changes) {
   }
 }
 
+// A new flight shows "Loading…" until its first details (and, if it may be flying, its first location) arrive.
+function markLoading(key, on) {
+  if (on) S.loading.add(key); else S.loading.delete(key);
+  scheduleRender();
+}
+
 const inflight = new Set();
 async function lookupFlight(key, opts = {}) {
   if (inflight.has(key)) return;          // never look the same flight up twice at once
@@ -433,9 +443,15 @@ async function lookupFlight(key, opts = {}) {
   try { await lookupFlightNow(key, opts); } finally { inflight.delete(key); }
 }
 
-async function lookupFlightNow(key, { force = false } = {}) {
+async function lookupFlightNow(key, opts = {}) {
   const c = S.cache[key];
   if (!c) return;
+  const first = !c.data;
+  if (first) markLoading(key, true);
+  try { await lookupTimes(key, c, opts, first); } finally { if (first) markLoading(key, false); }
+}
+
+async function lookupTimes(key, c, { force = false } = {}, first = false) {
   const changes = { fetchedAt: nowIso() };
   let result;
   try {
@@ -453,6 +469,9 @@ async function lookupFlightNow(key, { force = false } = {}) {
   }
   Object.assign(changes, changesFor(key, c, result.data));
   await saveCache(key, changes);
+  // First details for a flight that may already be flying: find the plane straight away, before showing it.
+  const now = Date.now(), fresh = S.cache[key] || c;
+  if (first && S.mode !== 'demo' && inAirWindow(changes.data, now) && !(fresh.posCheckedAt && now - Date.parse(fresh.posCheckedAt) < 2 * 60000)) await updatePosition(key, now);
 }
 
 function inAirWindow(d, now) {
@@ -461,8 +480,14 @@ function inAirWindow(d, now) {
   return !isNaN(dep) && now >= dep - 20 * 60000 && now <= (isNaN(arr) ? dep + 18 * 3600e3 : arr + 90 * 60000);
 }
 
-// Free live position. Returns true if a new position was found.
+// Live position. Returns true if a new position was found.
 async function updatePosition(key, now) {
+  const first = S.cache[key] && !S.cache[key].posCheckedAt;
+  if (first) markLoading(key, true);
+  try { return await updatePositionNow(key, now); } finally { if (first) markLoading(key, false); }
+}
+
+async function updatePositionNow(key, now) {
   const c = S.cache[key];
   const d = c.data;
   // Callsign from the flight number the family typed (6E5183 -> IGO5183); older saved data may hold a partner airline's code.
@@ -500,7 +525,13 @@ async function updatePosition(key, now) {
     if (r.type && !data.aircraft) data.aircraft = r.type;
     // Flightradar24 shows the plane heading somewhere else: a diversion (or a return to the departure airport).
     if (r.dest && d.dest && r.dest !== d.dest && !p.onGround && S.airports[r.dest] && data.act_out) data.diverted_to = r.dest;
-    if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.act_out_air = true; data.status = 'departed'; }
+    if (!data.act_out && !p.onGround && p.alt > 1500) {
+      // Seen climbing near the departure airport: that's (about) when it took off. First seen far away
+      // (e.g. the flight was added mid-air): it's flying, but the take-off time isn't known.
+      const nearOrigin = from && distanceKm([from.lat, from.lon], [p.lat, p.lon]) < 60;
+      if (nearOrigin) { data.act_out = p.at; data.act_out_air = true; }
+      data.status = 'departed';
+    }
     // Landed = slow on the ground within 30 km of where it is going (never while taxiing out at the departure airport).
     const goingTo = S.airports[data.diverted_to || data.dest];
     const nearGoal = goingTo && distanceKm([p.lat, p.lon], [goingTo[3], goingTo[4]]) < 30;
@@ -719,7 +750,7 @@ function route() {
   const [path, query = ''] = location.hash.replace(/^#/, '').split('?');
   const params = new URLSearchParams(query);
   try {
-    if (path === '/how') return renderHow();
+    if (path === '/how' && !myFamilyIds().length) return renderHow();
     if (!S.db) {
       // First visit: Create / Join (or an invite link) needs the shared database, so connect first.
       if ((path === '/create' || path === '/join') && CONFIG_OK()) {
@@ -758,10 +789,10 @@ function route() {
 // ---------------- Home ----------------
 function famSwitcher() {
   const fams = famList();
-  if (fams.length <= 1) return `<div class="eyebrow" style="padding-top:12px">${esc(fams[0] ? fams[0].name : '')}${S.mode === 'demo' ? ' · demo' : ''}</div>`;
+  if (fams.length <= 1) return `<div class="eyebrow" style="padding-top:12px">${esc(fams[0] ? fams[0].name : '')}</div>`;
   const label = isAllView() ? 'All families' : fam(S.current).name;
   const items = [{ fid: 'all', name: 'All families' }, ...fams].map((f) => `<button class="menu-item" data-act="pick-family" data-id="${f.fid}" aria-pressed="${(isAllView() ? 'all' : S.current) === f.fid}">${esc(f.name)}</button>`).join('');
-  return `<div class="fam-switch"><button class="eyebrow fam-btn" data-act="toggle-menu" aria-expanded="${S.menuOpen}">${esc(label)}${S.mode === 'demo' ? ' · demo' : ''} <span aria-hidden="true">▾</span></button>
+  return `<div class="fam-switch"><button class="eyebrow fam-btn" data-act="toggle-menu" aria-expanded="${S.menuOpen}">${esc(label)} <span aria-hidden="true">▾</span></button>
     ${S.menuOpen ? `<div class="menu" role="menu">${items}</div>` : ''}</div>`;
 }
 
@@ -801,6 +832,8 @@ const srcName = (src) => (src === 'fr24' ? 'Flightradar24' : src);
 // Location box: when the plane's location was last updated, plus a clear "Check now" button.
 // page = true on the flight page (adds the "Best match" explainer and fuller wording).
 function liveBox(v, { page = false, flight = null } = {}) {
+  if (v.loading) return `<div class="live none loading"><div class="live-info"><div class="live-main"><span class="dot" aria-hidden="true"></span>Checking the flight…</div>
+    <div class="live-sub">Times and location appear in a moment</div></div></div>`;
   if (v.statusKey === 'cancelled') return '';
   if (v.statusKey === 'landed') {
     const f = v.f, landed = f.act_in;
@@ -948,7 +981,6 @@ function renderHome() {
       <div><h1>Flights</h1><div class="sub">Updated ${fmt(nowIso())} IST</div></div>
       <a class="btn primary pill" href="#/add" style="min-height:40px;font-size:12px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
     </div>
-    ${S.mode === 'demo' ? `<div class="demo-bar"><span>You're viewing the <b>demo</b> with sample data.</span><button class="btn small mini" data-act="end-demo">Exit demo</button></div>` : ''}
     ${noKey ? `<div class="warn-banner" style="margin-top:12px">Flight times aren't set up yet. The app owner needs to add a data key.</div>` : ''}
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     ${body}
@@ -1000,7 +1032,7 @@ function renderDetail(fid, flid) {
     ? `<div class="people-pick">${people.map((p) => `<button class="pick" data-act="tt" data-id="${p.id}" aria-pressed="${v.travellers.some((t) => t.id === p.id)}">${avatar(p)}${esc(p.name)}</button>`).join('')}</div>
        <button class="btn small block" data-act="edit-done" style="margin-top:12px">Done</button>`
     : v.travellers.map((p) => `<div class="row">${avatar(p, 'lg')}<div class="grow" style="font-weight:800">${esc(p.name)}${p.is_guest ? ' <span class="tag">GUEST</span>' : ''}</div><span class="muted" style="font-size:11px;font-weight:700">${p.seat ? 'Seat ' + esc(p.seat) : ''}</span></div>`).join('');
-  const depLbl = flight.act_out ? 'Departed' : 'Departs', arrLbl = flight.act_in ? 'Landed' : 'Arrives';
+  const depLbl = flight.act_out || ['air', 'landed', 'diverted'].includes(v.statusKey) ? 'Departed' : 'Departs', arrLbl = flight.act_in ? 'Landed' : 'Arrives';
   const lateBy = flight.sched_out && v.dep ? Math.round((Date.parse(v.dep) - Date.parse(flight.sched_out)) / 60000) : 0;
   const headline = v.statusKey === 'air' ? (v.mid.includes('lands in') ? 'Lands in ' + v.mid.split('lands in ')[1] : 'Landing now')
     : v.statusKey === 'landed' ? (flight.act_in ? `Landed at ${fmt(flight.act_in)} IST` : 'Landed (not confirmed yet)')
@@ -1403,8 +1435,6 @@ function renderSettings() {
       <div class="muted" style="font-size:11px;margin-top:8px">Alerts arrive while the app is open or in the background on this phone.</div></section>
     ${famList().length ? `<section class="panel"><h3>Your families</h3>${famRows}</section>` : ''}
     <div class="duo" style="margin-top:12px"><a class="btn" href="#/join">Join a family</a><a class="btn" href="#/create">Create a family</a></div>
-    ${S.mode === 'demo' ? `<section class="panel"><h3>Demo</h3><div class="muted" style="font-size:12px">You're trying the demo with sample data. Nothing here is shared.</div>
-      <button class="btn block danger" data-act="end-demo" style="margin-top:10px">Leave the demo</button></section>` : ''}
     ${dev}
     <div style="height:24px"></div>
   </div>`;
@@ -1420,7 +1450,6 @@ function renderWelcome() {
       <p class="muted" style="font-weight:700">Track everyone's flights in one place.</p></div>
     ${CONFIG_OK() ? `<a class="btn primary block" href="#/create" data-act="go-live">Create a family</a>
     <a class="btn block" href="#/join" data-act="go-live">Join a family</a>` : `<div class="warn-banner">This copy of the app isn't connected to a database yet. The app owner needs to fill in <b>config.js</b> (see the setup guide).</div>`}
-    <button class="btn block" data-act="start-demo">Try the demo</button>
     <a class="how-link" href="#/how">How to use</a>
   </div>`;
 }
@@ -1437,7 +1466,6 @@ function renderHow() {
       ${step(4, 'Turn on alerts', 'In Settings, allow alerts for delays, gate changes, take-off and landing.')}
     </div>
     <p class="muted" style="font-size:12px;text-align:center;margin-top:14px">All times are shown in India time (IST).</p>
-    <button class="btn block" data-act="start-demo" style="margin-top:8px">Try the demo</button>
   </div>`;
 }
 
@@ -1459,6 +1487,13 @@ function renderCreate() {
 function renderJoin(prefill, linkCode = '') {
   setNav(null);
   if (!S.db) return connectLive().then(() => route()).catch((e) => toast(e.message, 6000));
+  // An invite link for a family this phone is already in: just go home (wait for this phone's families to load first).
+  if (prefill && myFamilyIds().some((fid) => !S.fams[fid] || S.fams[fid].doc === undefined)) {
+    $app.innerHTML = '<div class="center"><p class="muted">Loading…</p></div>';
+    clearTimeout(renderJoin.t); renderJoin.t = setTimeout(route, 400); return;
+  }
+  const already = prefill && famList().find((f) => f.name.trim().toLowerCase() === prefill.trim().toLowerCase());
+  if (already) { toast(`You're already in ${already.name}`); return goHome(); }
   if (/^\d{4}$/.test(linkCode) && prefill) {
     // Opened from an invite link that carries the code: one tap to join.
     $app.innerHTML = `<div class="screen">
@@ -1751,14 +1786,6 @@ document.addEventListener('click', async (e) => {
       case 'copy-rules': await navigator.clipboard.writeText(FIRESTORE_RULES); return toast('Rules copied');
       case 'dev-lock': S.devUnlocked = false; sessionStorage.removeItem('ff_dev'); return renderSettings();
       case 'reset-keys': await S.db.update('meta/config', { [`exhausted.${monthKey()}`]: DELETE }); return toast('Skipped keys will be tried again');
-      case 'start-demo': await startDemo(); return go('#/');
-      case 'end-demo': {
-        if (!confirm('Leave the demo? Its sample data is removed from this phone.')) return;
-        localStorage.removeItem('ff_demo_db');
-        for (const k of ['ff_mode', 'ff_fams', 'ff_current', 'ff_notified', 'ff_seen']) ls.set(k, null);
-        history.replaceState({ d: 0 }, '', '#/'); location.reload();
-        return;
-      }
     }
   } catch (err) { console.error(err); toast(err.message || 'Something went wrong'); }
 });
@@ -1895,8 +1922,8 @@ async function seedDemo() {
 
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
-// Test hook (only with ?debug in the address).
-if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote, statusDue };
+// Test hook (only with ?debug in the address). The sample-data mode (startDemo) is only reachable from here, for testing.
+if (location.search.includes('debug')) window.__ff = { S, startDemo, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote, statusDue };
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -1912,8 +1939,13 @@ if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshD
     return;
   }
   try {
-    if (S.mode === 'demo') await startDemo();
-    else if (S.mode === 'live' || myFamilyIds().length || location.hash.startsWith('#/join')) { if (CONFIG_OK()) await connectLive(); }
+    if (S.mode === 'demo') {
+      // The demo has been removed: clear its sample data from phones that tried it.
+      localStorage.removeItem('ff_demo_db');
+      for (const k of ['ff_mode', 'ff_fams', 'ff_current', 'ff_notified', 'ff_seen']) ls.set(k, null);
+      S.mode = null; S.notified = null; S.seen = {}; S.current = 'all';
+    }
+    if (S.mode === 'live' || myFamilyIds().length || location.hash.startsWith('#/join')) { if (CONFIG_OK()) await connectLive(); }
   } catch (e) {
     $app.innerHTML = `<div class="center"><h1>Can't connect</h1><p class="muted">${esc(e.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div>`;
     return;

@@ -277,8 +277,6 @@ details.past .chev { margin-left: auto; font-size: 14px; color: var(--muted); tr
 details.past[open] .chev { transform: rotate(180deg); }
 details.past .card { opacity: .85; }
 /* Demo banner */
-.demo-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 8px 12px; border-radius: 12px; background: var(--card); border: 1.5px dashed var(--border); font-size: 12px; }
-.demo-bar .btn { flex: none; }
 
 /* "Best match" explanation on the flight page */
 .info-link { all: unset; cursor: pointer; color: var(--accent); font-weight: 700; text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -328,3 +326,8 @@ details.past .card { opacity: .85; }
 .how-n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 900; font-size: 13px; }
 .how-h { font-weight: 800; font-size: 14px; }
 .how-t { font-size: 13px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+
+/* Loading (new flight, first details on the way) */
+.status.loading::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 6px; vertical-align: -1px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ffspin .8s linear infinite; }
+.live.loading .dot { background: none; border: 2px solid currentColor; border-right-color: transparent; animation: ffspin .8s linear infinite; }
+@keyframes ffspin { to { transform: rotate(360deg); } }
