@@ -459,12 +459,10 @@ async function lookupTimes(key, c, { force = false } = {}, first = false) {
   } catch (e) {
     changes.note = e.message;
     await saveCache(key, changes);
-    track('Flight details lookup failed', { ...flightProps(c.ident), reason: e.message });
     if (force) toast(e.message, 6000);
     return;
   }
   if (!result.found) {
-    if (c.date <= todayKey()) track('Flight not found', { ...flightProps(c.ident), date: c.date });
     changes.note = c.date > todayKey() ? 'Times appear on the day of travel' : `Couldn't find ${pretty(c.ident)} on ${dayLabel(c.date)} yet. Check the flight number.`;
     await saveCache(key, changes);
     return;
@@ -518,7 +516,6 @@ async function updatePositionNow(key, now) {
   const r = fr && fr.pos ? { pos: fr.pos, hex: fr.hex, cs: fr.cs, how: 'fr24', reached: true, eta: fr.eta, dest: fr.dest, type: fr.type, reg: fr.reg }
     : await findPlane({ hex: (c.adsb && c.adsb.hex) || d.hex || null, callsign: cs, airline, from, to, expect, exclude });
   const p = r.pos;
-  if (!p && !r.reached) track('Trackers not reachable', flightProps(c.ident));
   ch.posNote = p ? null : r.reached ? 'Not seen by the free tracking networks yet' : "Couldn't reach the free tracking networks from this phone";
   if (p) {
     ch.adsb = { hex: r.hex || null, cs: r.cs || null, how: r.how === 'hex' && c.adsb ? c.adsb.how : r.how };
@@ -777,7 +774,8 @@ function phLoad() {
 }
 function track(name, props = {}) {
   if (!PH_ON) return;
-  const base = { screen: ph.screen || undefined, installed: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true };
+  const base = { page: ph.screen || undefined, installed: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+    platform: /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer' };
   // Events wait until the app knows who this is, so every row carries the person's name.
   if (ph.ready && ph.identified) { try { window.posthog.capture(name, { ...base, ...props }, { timestamp: new Date() }); } catch {} }
   else if (ph.q.length < 100) ph.q.push([name, { ...base, ...props }, new Date()]);
@@ -798,19 +796,19 @@ function phIdentify() {
   ph.who = who;
   if (!ph.identified) { ph.identified = true; phFlush(); }
 }
-// One "Opened screen" per screen visit (not per redraw).
+// Impression: one per page visit (not per redraw), named "Impression - Home".
 function trackScreen(name, props = {}) {
   const key = name + '|' + location.hash.split('?')[0];
   if (ph.screen === name && ph.lastKey === key) return;
   ph.screen = name; ph.lastKey = key; ph.flight = props.flight ? props : null;
-  track('Opened ' + name, { screen: name, ...props });
+  track(`Impression - ${name}`, { page: name, ...props });
 }
 const flightProps = (ident, from, to) => ({ flight: pretty(ident), airline: (ident || '').slice(0, 2), route: from && to ? `${from}-${to}` : undefined });
 
-// Every tap: what was tapped, which part of the screen it was in, and which screen.
-// The event reads like "Tapped Check now · Location box · Home".
+// Click: every tap on a button, link, card or chip, named "Click - Home - Check now".
+// Each click also carries the part of the page it was in (place) and the button's own words (label).
 const TAP_WHAT = {
-  'toggle-menu': 'Family menu', 'pick-family': 'Family in menu', filter: 'Person chip', theme: 'Theme button', 'set-theme': 'Theme option',
+  'toggle-menu': 'Family menu', 'pick-family': 'Family in menu', filter: 'Person filter', theme: 'Theme button', 'set-theme': 'Theme',
   refresh: 'Check now', 'refresh-card': 'Check now', 'why-match': 'Best match info', invite: 'Invite', install: 'Install app',
   'alerts-on': 'Turn on alerts', 'alert-test': 'Test alert', 'edit-travellers': 'Edit travellers', 'edit-done': 'Done editing', tt: 'Traveller',
   upload: 'Upload boarding pass', 'remove-flight': 'Remove flight', 'remove-member': 'Remove member', 'make-admin': 'Make admin',
@@ -820,12 +818,24 @@ const TAP_WHAT = {
   'confirm-add': 'Save flight', 'toggle-person-form': 'Add person', 'remove-person': 'Remove person', 'dev-hide': 'Hide developer options',
   'toggle-src': 'Data source names', 'dev-lock': 'Lock developer options', 'fr24-test': 'Flightradar24 test', 'copy-rules': 'Copy rules', 'reset-keys': 'Reset keys',
 };
+// Items whose own words matter (a person's name, a family, a theme) carry them: "Person filter (Neha)".
+const TAP_WITH_LABEL = new Set(['filter', 'pick-family', 'pick', 'tt', 'add-fam', 'scan-fam', 'people-fam', 'match', 'other', 'i-am', 'set-theme']);
+const NAV_WHAT = { 'Flights': 'Flights tab', 'Add flight': 'Add flight (+)', 'People': 'People tab' };
+// The visible words of a control, without avatar initials or icons.
+function tapLabel(el) {
+  const c = el.cloneNode(true);
+  c.querySelectorAll('.avatar, svg, .count, .chev').forEach((x) => x.remove());
+  return (el.getAttribute('aria-label') || c.innerText || c.textContent || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+}
 const HREF_WHAT = [[/^#\/flight\//, 'Flight'], [/^#\/add/, 'Add flight'], [/^#\/people/, 'People'], [/^#\/settings/, 'Settings'], [/^#\/scan/, 'Scan boarding pass'],
   [/^#\/how/, 'How to use'], [/^#\/create/, 'Create a family'], [/^#\/join/, 'Join a family'], [/^#\/?$/, 'Flights']];
 function tapPlace(el) {
   if (el.closest('#nav')) return 'Bottom bar';
   if (el.closest('.leaflet-container')) return 'Map';
-  if (el.closest('.bar')) return 'Top bar';
+  if (el.closest('.bar, .top')) return 'Top bar';
+  if (el.dataset.act === 'people-fam') return 'Family tabs';
+  const list = el.closest('.plist');
+  if (list) { let h = list.previousElementSibling; while (h && !/^H[23]$/.test(h.tagName)) h = h.previousElementSibling; if (h) return h.textContent.replace(/\s*·.*$/, '').trim(); }
   if (el.closest('.live')) return 'Location box';
   if (el.closest('.explain')) return 'Best match info';
   if (el.closest('.chips')) return 'Person filter';
@@ -843,17 +853,20 @@ function tapPlace(el) {
 }
 function tapWhat(el) {
   const act = el.dataset.act, href = el.getAttribute('href') || '';
-  const label = (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 40);
-  if (act === 'set-theme') return `Theme: ${label}`;
-  if (act && TAP_WHAT[act]) return TAP_WHAT[act];
+  const label = tapLabel(el).slice(0, 40);
+  if (act && TAP_WHAT[act]) return TAP_WITH_LABEL.has(act) && label ? `${TAP_WHAT[act]} (${label})` : TAP_WHAT[act];
   if (el.closest('.leaflet-control-zoom-in')) return 'Zoom in';
   if (el.closest('.leaflet-control-zoom-out')) return 'Zoom out';
-  if (el.closest('.leaflet-container')) return 'Map link';
+  if (el.closest('.leaflet-container')) return 'Map credit';
   if (el.tagName === 'SUMMARY') { const h = (el.querySelector('h2, h3') || el).textContent.trim().replace(/\s*▾$/, ''); return (el.closest('details').open ? 'Close ' : 'Open ') + h; }
   if (/^Back\b/.test(label)) return 'Back';
   if (/^https?:/.test(href)) { try { return 'Link to ' + new URL(href).hostname.replace(/^www\./, ''); } catch { return 'Link'; } }
-  for (const [re, name] of HREF_WHAT) if (re.test(href)) return name;
-  return label || el.tagName.toLowerCase();
+  if (/[?&]p=/.test(href)) { const b = el.querySelector('b'); const n = b ? (b.childNodes[0] || b).textContent.trim() : label; return `Person (${n})`; }
+  const hrefName = (HREF_WHAT.find(([re]) => re.test(href)) || [])[1];
+  if (hrefName === 'Flight') { const f = flightOfTap(el); return f.flight ? `Flight card (${f.flight})` : 'Flight card'; }
+  if (hrefName && el.closest('#nav')) return NAV_WHAT[hrefName] || hrefName;
+  if (hrefName && el.classList.contains('mini-card')) return hrefName;
+  return label || hrefName || el.tagName.toLowerCase();
 }
 function flightOfTap(el) {
   const a = el.closest('a[href^="#/flight/"]') || el.closest('.card')?.querySelector('a[href^="#/flight/"]');
@@ -869,13 +882,13 @@ function flightOfTap(el) {
 document.addEventListener('click', (e) => {
   if (!PH_ON) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return; // typing fields, and the repeat click a label sends to its box
-  const el = e.target.closest('a, button, [data-act], summary, label');
+  const el = e.target.closest('a, button, [data-act], summary');
   if (!el || el.disabled) return;
   try {
-    const what = tapWhat(el), place = tapPlace(el), screen = ph.screen || 'Page';
-    const label = (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const item = tapWhat(el), place = tapPlace(el), page = ph.screen || 'Page';
+    const label = tapLabel(el);
     const extra = el.dataset.act === 'set-theme' || el.dataset.act === 'theme' ? { theme: el.dataset.theme || (S.theme === 'dark' ? 'warm' : 'dark') } : {};
-    track(`Tapped ${what} · ${place} · ${screen}`, { tapped: what, place, label: label || undefined, ...flightOfTap(el), ...extra });
+    track(`Click - ${page} - ${item}`, { item, place, label: label || undefined, ...flightOfTap(el), ...extra });
   } catch {}
 }, true);
 
@@ -1283,7 +1296,6 @@ async function addFlight({ fid, ident, date, people, seats = {}, source = 'manua
   if (existing) {
     const [flid, x] = existing;
     await S.db.update(`families/${fid}`, { [`flights.${flid}.people`]: [...new Set([...(x.people || []), ...people])], [`flights.${flid}.seats`]: { ...(x.seats || {}), ...seats } });
-    track('Added flight', { ...flightProps(id0, from, to), date, method: source === 'scan' ? 'boarding pass' : 'flight number', travellers: people.length, already_there: true, family: f.name });
     return { fid, id: flid, merged: true };
   }
   const flid = newId(8);
@@ -1297,7 +1309,6 @@ async function addFlight({ fid, ident, date, people, seats = {}, source = 'manua
   // Today's flights are looked up straight away by the regular check (see statusDue);
   // the shared cache means a flight another family already tracks costs nothing.
   setTimeout(refreshDue, 600);
-  track('Added flight', { ...flightProps(id0, from, to), date, method: source === 'scan' ? 'boarding pass' : 'flight number', travellers: people.length, family: f.name });
   return { fid, id: flid, merged: false };
 }
 
@@ -1687,7 +1698,6 @@ async function createFamily(form) {
     const pid = newId(6);
     const fid = await S.db.createFamily({ name, code, people: { [pid]: { name: me, guest: false, color: PALETTE[0], createdAt: nowIso() } } });
     setMyFamilyIds([...myFamilyIds(), fid]);
-    track('Created family', { family: name });
     S.current = fid; ls.set('ff_current', fid); S.peopleFam = fid; S.showPersonForm = true;
     watchFamily(fid);
     toast(`${name} created. Share the name and code with your family.`, 6000);
@@ -1715,7 +1725,6 @@ async function joinFamily(form) {
     await S.db.joinFamily(found.familyId, code);
     ls.set('ff_join_tries', null);
     setMyFamilyIds([...myFamilyIds(), found.familyId]);
-    track('Joined family', { family: found.name, via: form.dataset.invite ? 'invite link' : 'typed code' });
     S.current = found.familyId; ls.set('ff_current', found.familyId); S.peopleFam = found.familyId;
     watchFamily(found.familyId);
     toast(`Welcome to ${found.name}`);
@@ -1920,7 +1929,6 @@ document.addEventListener('click', async (e) => {
       }
       case 'alerts-on': {
         const r = await Notification.requestPermission();
-        track('Alerts permission answered', { result: r });
         toast(r === 'granted' ? 'Alerts turned on' : 'Alerts were not allowed');
         return renderSettings();
       }
@@ -1997,10 +2005,9 @@ document.addEventListener('click', (e) => {
 setInterval(() => { refreshDue(); const p = location.hash.replace(/^#/, '').split('?')[0]; if (!document.hidden && (p === '/' || p === '') && S.ready && !S.menuOpen) route(); }, 60000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { ph.hiddenAt = Date.now(); return; }
-  if (ph.hiddenAt && Date.now() - ph.hiddenAt > 30 * 60000) { ph.screen = ''; track('Opened app', { resumed: true }); route(); }
+  if (ph.hiddenAt && Date.now() - ph.hiddenAt > 30 * 60000) { ph.screen = ''; ph.lastKey = ''; route(); } // back after 30 min: a fresh impression
   refreshDue({ positions: true });
 });
-addEventListener('appinstalled', () => track('Installed app'));
 // "Check now" appears once the location is 2 minutes old, without redrawing the screen.
 setInterval(() => { for (const b of document.querySelectorAll('[data-ready-at]')) b.hidden = Date.now() < Number(b.dataset.readyAt); }, 10000);
 
@@ -2011,7 +2018,6 @@ function startWatching() {
   S.db.ensure('meta/usage', { createdAt: S.usage.createdAt || nowIso() }).catch(() => {});
   for (const fid of myFamilyIds()) watchFamily(fid);
   S.ready = true;
-  track('Opened app', { families: myFamilyIds().length, platform: /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer' });
   setTimeout(() => refreshDue({ positions: true }), 1500); // the app was just opened
 }
 
@@ -2072,7 +2078,7 @@ async function seedDemo() {
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
 // Test hook (only with ?debug in the address). The sample-data mode (startDemo) is only reachable from here, for testing.
-if (location.search.includes('debug')) window.__ff = { S, startDemo, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote, statusDue };
+if (location.search.includes('debug')) window.__ff = { S, startDemo, tapWhat, tapPlace, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote, statusDue };
 
 (async function boot() {
   phLoad();
