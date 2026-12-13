@@ -89,6 +89,9 @@ export function drawFlight(el, vm, { interactive = false, theme = 'warm' } = {})
       const flown = vm.track && vm.track.length > 1 ? [full[0], ...vm.track, pos] : greatCircle(full[0], pos, 40);
       L.polyline(flown, { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
     }
+  } else if (vm.statusKey === 'landed') {
+    // Flown: solid, along the recorded track when there is one.
+    L.polyline(vm.track && vm.track.length > 1 ? [full[0], ...vm.track, full[full.length - 1]] : full, { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
   } else {
     L.polyline(full, { color: style.accent, weight: 2.5, opacity: 0.7, dashArray: '5 7' }).addTo(map);
   }
@@ -120,7 +123,7 @@ export function routeThumb(vm) {
   const [o, e] = [pts[0], pts[pts.length - 1]];
   return `<svg class="thumb" viewBox="0 0 96 80" aria-hidden="true">
     <path d="M0 50 C20 36 40 30 56 40 C70 48 80 62 96 60 L96 80 L0 80 Z" fill="var(--map-land)"/>
-    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-dasharray="3 4" stroke-linecap="round"/>
+    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2.4"${vm.statusKey === 'landed' ? '' : ' stroke-dasharray="3 4"'} stroke-linecap="round"/>
     <circle cx="${sx(o[1]).toFixed(1)}" cy="${sy(o[0]).toFixed(1)}" r="4" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/>
     <circle cx="${sx(e[1]).toFixed(1)}" cy="${sy(e[0]).toFixed(1)}" r="4" fill="var(--ink)"/>
   </svg>`;

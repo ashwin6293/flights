@@ -589,6 +589,9 @@ function drawFlight(el, vm, { interactive = false, theme = 'warm' } = {}) {
       const flown = vm.track && vm.track.length > 1 ? [full[0], ...vm.track, pos] : greatCircle(full[0], pos, 40);
       L.polyline(flown, { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
     }
+  } else if (vm.statusKey === 'landed') {
+    // Flown: solid, along the recorded track when there is one.
+    L.polyline(vm.track && vm.track.length > 1 ? [full[0], ...vm.track, full[full.length - 1]] : full, { color: style.accent, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
   } else {
     L.polyline(full, { color: style.accent, weight: 2.5, opacity: 0.7, dashArray: '5 7' }).addTo(map);
   }
@@ -620,7 +623,7 @@ function routeThumb(vm) {
   const [o, e] = [pts[0], pts[pts.length - 1]];
   return `<svg class="thumb" viewBox="0 0 96 80" aria-hidden="true">
     <path d="M0 50 C20 36 40 30 56 40 C70 48 80 62 96 60 L96 80 L0 80 Z" fill="var(--map-land)"/>
-    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-dasharray="3 4" stroke-linecap="round"/>
+    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2.4"${vm.statusKey === 'landed' ? '' : ' stroke-dasharray="3 4"'} stroke-linecap="round"/>
     <circle cx="${sx(o[1]).toFixed(1)}" cy="${sy(o[0]).toFixed(1)}" r="4" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/>
     <circle cx="${sx(e[1]).toFixed(1)}" cy="${sy(e[0]).toFixed(1)}" r="4" fill="var(--ink)"/>
   </svg>`;
@@ -1285,6 +1288,8 @@ async function fr24Position(relay, ident) {
       est: f.source === 'ESTIMATED', src: 'fr24' },
     hex: f.hex ? String(f.hex).toLowerCase() : null, cs: f.callsign ? String(f.callsign).trim() : null,
     eta: f.eta && !isNaN(Date.parse(f.eta)) ? new Date(f.eta).toISOString() : null, // Flightradar24's expected arrival
+    dest: f.dest_iata ? String(f.dest_iata).toUpperCase() : null, // where the plane is actually heading (shows diversions)
+    type: f.type || null, reg: f.reg || null, // aircraft type code and registration
   };
 }
 
@@ -1492,7 +1497,7 @@ function flightRow(fid, flid, f) {
     sched_out: d.sched_out || null, est_out: d.est_out || null, act_out: d.act_out || null,
     sched_in: d.sched_in || null, est_in: d.est_in || null, act_in: d.act_in || null,
     status: c.data ? d.status : 'pending',
-    gate_out: d.gate_out, terminal_out: d.terminal_out, gate_in: d.gate_in, terminal_in: d.terminal_in, baggage: d.baggage, aircraft: d.aircraft,
+    gate_out: d.gate_out, terminal_out: d.terminal_out, gate_in: d.gate_in, terminal_in: d.terminal_in, baggage: d.baggage, aircraft: d.aircraft, aircraft_reg: d.aircraft_reg || null, diverted_to: d.diverted_to || null,
     pos_lat: p ? p.lat : null, pos_lon: p ? p.lon : null, pos_alt: p ? p.alt : null, pos_speed: p ? p.speed : null, pos_heading: p ? p.heading : null, pos_at: p ? p.at : null,
     pos_est: !!(p && p.est), pos_src: p ? p.src || null : null,
     people: (f.people || []).map((pid) => ({ id: pid, seat: (f.seats || {})[pid] || null })),
@@ -1523,7 +1528,9 @@ function vm(f) {
   const posFresh = f.pos_at && now - Date.parse(f.pos_at) < 30 * 60000 && f.pos_alt > 0;
   // If nobody had the app open at landing, it was never marked landed: assume it landed 30 min after the expected arrival.
   // Last seen low and close to the destination, and not seen for 12 min: it has landed (trackers lose planes on the ground).
-  const seenNearDest = f.pos_lat != null && f.pos_at && dPt && distanceKm([f.pos_lat, f.pos_lon], dPt) < 40 && (f.pos_alt || 0) < 12000
+  const V = f.diverted_to ? A[f.diverted_to] : null; // diverted: the airport it is actually going to
+  const goalPt = V ? [V[3], V[4]] : dPt;
+  const seenNearDest = f.pos_lat != null && f.pos_at && goalPt && distanceKm([f.pos_lat, f.pos_lon], goalPt) < 40 && (f.pos_alt || 0) < 12000
     && now - Date.parse(f.pos_at) > 12 * 60000;
   const assumedLanded = f.status === 'departed' && !f.act_in && (seenNearDest || (arr && now > Date.parse(arr) + 30 * 60000 && !posFresh));
   const inAir = f.status === 'departed' && !assumedLanded;
@@ -1556,8 +1563,8 @@ function vm(f) {
   let statusKey = 'ok', label = 'On schedule', cls = 'st-ok';
   if (f.status === 'cancelled') [statusKey, label, cls] = ['cancelled', 'Cancelled', 'st-bad'];
   else if (f.status === 'diverted') [statusKey, label, cls] = ['diverted', 'Diverted', 'st-bad'];
-  else if (f.status === 'landed' || assumedLanded) [statusKey, label, cls] = ['landed', 'Landed', 'st-ok'];
-  else if (inAir) [statusKey, label, cls] = ['air', 'In the air', 'st-air'];
+  else if (f.status === 'landed' || assumedLanded) [statusKey, label, cls] = ['landed', V ? 'Diverted' : 'Landed', V ? 'st-bad' : 'st-ok'];
+  else if (inAir) [statusKey, label, cls] = ['air', V ? 'Diverting' : 'In the air', V ? 'st-bad' : 'st-air'];
   else if (f.status === 'pending' || !dep) [statusKey, label, cls] = ['pending', 'Waiting for times', 'st-idle'];
   else if (delay >= 15) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
   if (notOff && statusKey === 'ok') [label, cls] = ['Awaiting take-off', 'st-idle'];
@@ -1574,8 +1581,12 @@ function vm(f) {
   const departsIn = dep ? Math.round((Date.parse(dep) - Date.now()) / 60000) : null;
 
   let mid = '';
-  if (inAir) mid = `${Math.round(progress * 100)}% · ${landsIn > 0 ? 'lands in ' + dur(landsIn) : 'landing'}`;
-  else if (statusKey === 'landed') mid = assumedLanded ? 'Landed (est.)' : 'Landed';
+  // Seen on the ground at the departure airport in the last 15 min: still taxiing out.
+  const taxiing = inAir && seen && seenMins <= 15 && !(seen.alt > 0) && oPt && distanceKm([seen.lat, seen.lon], oPt) < 30;
+  if (taxiing) { [label, cls] = ['Departing', 'st-air']; mid = `Taxiing at ${oCity}`; }
+  else if (inAir && V) mid = `Diverting to ${V[1] || f.diverted_to}`;
+  else if (inAir) mid = `${Math.round(progress * 100)}% · ${landsIn > 0 ? 'lands in ' + dur(landsIn) : 'landing'}`;
+  else if (statusKey === 'landed') mid = V ? `Landed in ${V[1] || f.diverted_to}${assumedLanded ? ' (est.)' : ''}` : assumedLanded ? 'Landed (est.)' : 'Landed';
   else if (statusKey === 'cancelled') mid = '';
   else if (departsIn != null && departsIn > 0 && departsIn < 24 * 60) mid = `Departs in ${dur(departsIn)}`;
   else if (notOff) mid = 'Not seen taking off yet';
@@ -1591,6 +1602,7 @@ function vm(f) {
   // Without any times, it moves once its date has passed.
   const finished = arr ? now > Date.parse(arr) + 2 * 3600e3 && !(inAir && posFresh) : f.flight_date < today;
   const group = finished ? 'past' : depKey > today ? 'upcoming' : 'today';
+  if (finished && notOff) { [label, cls] = ['No live data', 'st-idle']; mid = ''; }
 
   const daysAway = Math.round((Date.parse(f.flight_date) - Date.parse(today)) / 864e5);
   const waitNote = f.lookup_note || (daysAway >= 1 ? 'Times appear on the day of travel' : daysAway < 0 ? 'No times were saved for this flight' : 'Looking up times…');
@@ -1722,6 +1734,7 @@ function describeChanges(was, now) {
   if (!was) { if (now.sched_out) ev.push({ kind: 'info', text: `Flight found: departs ${fmt(bestDep(now))} IST` }); return ev; }
   if (now.status === 'cancelled' && was.status !== 'cancelled') ev.push({ kind: 'cancelled', text: 'Flight cancelled by the airline' });
   if (now.status === 'diverted' && was.status !== 'diverted') ev.push({ kind: 'diverted', text: 'Flight has been diverted' });
+  if (now.diverted_to && now.diverted_to !== was.diverted_to) ev.push({ kind: 'diverted', text: `Diverting to ${label(now.diverted_to)}` });
   if (!was.act_out && now.act_out && now.status !== 'scheduled') ev.push({ kind: 'takeoff', text: `Took off from ${label(now.origin)} at ${fmt(now.act_out)} IST` });
   if (!was.act_in && now.act_in && now.status === 'landed') ev.push({ kind: 'landed', text: `Landed in ${label(now.dest)} at ${fmt(now.act_in)} IST` });
   if (!now.act_out) {
@@ -1841,7 +1854,7 @@ async function updatePosition(key, now) {
   const airline = (cs && /^[A-Z]{3}/.test(cs) && cs.slice(0, 3)) || null;
   // Flightradar24 first when it is set up (looked up by flight number, so no callsign mix-ups); the free networks otherwise.
   const fr = await fr24Try(c.ident);
-  const r = fr && fr.pos ? { pos: fr.pos, hex: fr.hex, cs: fr.cs, how: 'fr24', reached: true, eta: fr.eta }
+  const r = fr && fr.pos ? { pos: fr.pos, hex: fr.hex, cs: fr.cs, how: 'fr24', reached: true, eta: fr.eta, dest: fr.dest, type: fr.type, reg: fr.reg }
     : await findPlane({ hex: (c.adsb && c.adsb.hex) || d.hex || null, callsign: cs, airline, from, to, expect, exclude });
   const p = r.pos;
   ch.posNote = p ? null : r.reached ? 'Not seen by the free tracking networks yet' : "Couldn't reach the free tracking networks from this phone";
@@ -1849,8 +1862,19 @@ async function updatePosition(key, now) {
     ch.adsb = { hex: r.hex || null, cs: r.cs || null, how: r.how === 'hex' && c.adsb ? c.adsb.how : r.how };
     const data = { ...d, position: p };
     if (r.eta && !p.onGround) data.eta_live = r.eta;
+    if (r.reg) data.aircraft_reg = r.reg;
+    if (r.type && !data.aircraft) data.aircraft = r.type;
+    // Flightradar24 shows the plane heading somewhere else: a diversion (or a return to the departure airport).
+    if (r.dest && d.dest && r.dest !== d.dest && !p.onGround && S.airports[r.dest] && data.act_out) data.diverted_to = r.dest;
     if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.status = 'departed'; }
-    if (data.act_out && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && (isNaN(arr) || Math.abs(now - arr) < 2 * 3600e3)) {
+    // Landed = slow on the ground within 30 km of where it is going (never while taxiing out at the departure airport).
+    const goingTo = S.airports[data.diverted_to || data.dest];
+    const nearGoal = goingTo && distanceKm([p.lat, p.lon], [goingTo[3], goingTo[4]]) < 30;
+    if (data.act_out && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && nearGoal) {
+      data.act_in = p.at; data.status = 'landed'; data.position = null;
+    } else if (!data.act_out && !['landed', 'cancelled'].includes(data.status) && p.onGround && p.speed < 120 && nearGoal
+      && !isNaN(dep) && now > dep + 20 * 60000) {
+      // First seen already on the ground at the destination (take-off was never reported): it has landed.
       data.act_in = p.at; data.status = 'landed'; data.position = null;
     }
     Object.assign(ch, changesFor(key, c, data));
@@ -2350,7 +2374,7 @@ function renderDetail(fid, flid) {
       ${v.pos || flight.aircraft ? `<div class="stats">
         ${v.pos && v.pos.alt != null ? `<div class="stat"><div class="k">Altitude</div><b>${Number(v.pos.alt).toLocaleString('en-IN')} ft</b></div>` : ''}
         ${v.pos && v.pos.speed != null ? `<div class="stat"><div class="k">Speed</div><b>${v.pos.speed} km/h</b></div>` : ''}
-        ${flight.aircraft ? `<div class="stat"><div class="k">Aircraft</div><b>${esc(flight.aircraft)}</b></div>` : ''}</div>` : ''}
+        ${flight.aircraft ? `<div class="stat"><div class="k">Aircraft</div><b>${esc(flight.aircraft)}${flight.aircraft_reg ? ` · ${esc(flight.aircraft_reg)}` : ''}</b></div>` : ''}</div>` : ''}
     </section>
     <section class="panel"><div class="h-row" style="justify-content:space-between"><h3 style="margin:0">Travelling</h3>${S.editTravellers ? '' : '<button class="btn small" data-act="edit-travellers" style="min-height:34px">Edit</button>'}</div>
       <div style="margin-top:8px">${travellers}</div></section>
@@ -2685,6 +2709,9 @@ function renderSettings() {
           <div class="muted" style="font-size:11px;margin-top:4px">${S.config && S.config.fr24Url
             ? `${Number((((S.usage || {})[m] || {}).fr24) || 0).toLocaleString('en-IN')} of ${FR24_CAP.toLocaleString('en-IN')} credits used this month${((S.config.fr24Off || {})[m]) ? ` · <b style="color:var(--bad-fg)">paused until next month (${((S.config.fr24Off || {})[m]) === 402 ? 'out of credits' : 'key rejected'})</b>` : ''}`
             : 'Optional. Live positions from Flightradar24, used before the free networks.'}</div></div>
+        ${S.config && S.config.fr24Url ? `<div class="h-row" style="gap:8px"><input class="input grow" id="fr24test" placeholder="Flight number to test, e.g. 6E747" autocomplete="off" style="font-size:13px">
+          <button type="button" class="btn small" data-act="fr24-test">Test</button></div>
+          ${S.fr24Test ? `<pre class="mono" style="white-space:pre-wrap;font-size:10px;max-height:260px;overflow:auto;margin:0">${esc(S.fr24Test)}</pre>` : ''}` : ''}
         <button class="btn primary block" type="submit">Save keys</button>
         ${Object.keys(ex).length ? '<button type="button" class="btn small block" data-act="reset-keys">Try skipped keys again</button>' : ''}
         <details><summary class="muted" style="font-weight:800;cursor:pointer">Firestore rules (for setup)</summary>
@@ -2991,6 +3018,21 @@ document.addEventListener('click', async (e) => {
       }
       case 'leave-family': return leaveFamily(id);
       case 'delete-family': return deleteFamily(id);
+      case 'fr24-test': {
+        // Shows exactly what Flightradar24 sends back for one flight (costs 1 credit, or 8 if found).
+        const ident = normalizeIdent(document.getElementById('fr24test').value || '');
+        if (!ident) return toast('Type a flight number');
+        S.fr24Test = 'Asking Flightradar24…'; renderSettings();
+        try {
+          const res = await fetch(`${S.config.fr24Url}/positions?flights=${encodeURIComponent(ident.replace(/\s+/g, ''))}`, { cache: 'no-store' });
+          const text = await res.text();
+          let pretty = text; try { pretty = JSON.stringify(JSON.parse(text), null, 1); } catch { /* not JSON */ }
+          S.fr24Test = `HTTP ${res.status}\n${pretty}`;
+          const n = (() => { try { return (JSON.parse(text).data || []).length; } catch { return 0; } })();
+          if (res.ok) await S.db.update('meta/usage', { [`${monthKey()}.fr24`]: INC(n ? 8 * n : 1) }).catch(() => {});
+        } catch (e) { S.fr24Test = `Couldn't reach the relay: ${e.message}`; }
+        return renderSettings();
+      }
       case 'why-match':
         S.whyMatch = !S.whyMatch; return route();
       case 'install': {

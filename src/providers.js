@@ -190,6 +190,8 @@ export async function fr24Position(relay, ident) {
       est: f.source === 'ESTIMATED', src: 'fr24' },
     hex: f.hex ? String(f.hex).toLowerCase() : null, cs: f.callsign ? String(f.callsign).trim() : null,
     eta: f.eta && !isNaN(Date.parse(f.eta)) ? new Date(f.eta).toISOString() : null, // Flightradar24's expected arrival
+    dest: f.dest_iata ? String(f.dest_iata).toUpperCase() : null, // where the plane is actually heading (shows diversions)
+    type: f.type || null, reg: f.reg || null, // aircraft type code and registration
   };
 }
 
