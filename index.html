@@ -1701,9 +1701,10 @@ function statusDue(key, now) {
     if (c.date !== today && c.date !== addDays(today, -1) && !eveningBefore) return false;
     return now - last > 240 * 60000;
   }
-  // Four lookups per flight: 4 h and 90 min before take-off, just before, and after landing (baggage belt).
+  // Lookups per flight: 4 h and 90 min before take-off, just before, and after landing (baggage belt).
   const dep = Date.parse(bestDep(d)), arr = Date.parse(bestArr(d));
-  const slots = [dep - 4 * 3600e3, dep - 90 * 60000, dep - 15 * 60000, arr + 20 * 60000].filter((t) => !isNaN(t));
+  // A second try for the baggage belt 40 min after arrival, only if the first one didn't have it.
+  const slots = [dep - 4 * 3600e3, dep - 90 * 60000, dep - 15 * 60000, arr + 20 * 60000, ...(d.baggage ? [] : [arr + 40 * 60000])].filter((t) => !isNaN(t));
   return slots.some((t) => last < t && t <= now);
 }
 
@@ -3248,7 +3249,7 @@ async function seedDemo() {
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
 // Test hook (only with ?debug in the address).
-if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote };
+if (location.search.includes('debug')) window.__ff = { S, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote, statusDue };
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
