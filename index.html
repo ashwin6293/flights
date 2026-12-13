@@ -1284,6 +1284,7 @@ async function fr24Position(relay, ident) {
       heading: f.track != null ? Math.round(f.track) : null, at, fresh: Date.now() - Date.parse(at) < 600000,
       est: f.source === 'ESTIMATED', src: 'fr24' },
     hex: f.hex ? String(f.hex).toLowerCase() : null, cs: f.callsign ? String(f.callsign).trim() : null,
+    eta: f.eta && !isNaN(Date.parse(f.eta)) ? new Date(f.eta).toISOString() : null, // Flightradar24's expected arrival
   };
 }
 
@@ -1515,15 +1516,18 @@ function vm(f) {
   const oCity = (O && O[1]) || f.origin || '';
   const dCity = (D && D[1]) || f.dest || '';
   const now = Date.now();
+  const oPt = O ? [O[3], O[4]] : null, dPt = D ? [D[3], D[4]] : null;
   const dep = bestDep(f);
   const arr = bestArr(f);
   // A plane seen in the air in the last 30 min is still flying, whatever the timetable says (holding, long delay).
   const posFresh = f.pos_at && now - Date.parse(f.pos_at) < 30 * 60000 && f.pos_alt > 0;
   // If nobody had the app open at landing, it was never marked landed: assume it landed 30 min after the expected arrival.
-  const assumedLanded = f.status === 'departed' && !f.act_in && arr && now > Date.parse(arr) + 30 * 60000 && !posFresh;
+  // Last seen low and close to the destination, and not seen for 12 min: it has landed (trackers lose planes on the ground).
+  const seenNearDest = f.pos_lat != null && f.pos_at && dPt && distanceKm([f.pos_lat, f.pos_lon], dPt) < 40 && (f.pos_alt || 0) < 12000
+    && now - Date.parse(f.pos_at) > 12 * 60000;
+  const assumedLanded = f.status === 'departed' && !f.act_in && (seenNearDest || (arr && now > Date.parse(arr) + 30 * 60000 && !posFresh));
   const inAir = f.status === 'departed' && !assumedLanded;
   const delay = !f.act_out && f.est_out && f.sched_out ? Math.round((Date.parse(f.est_out) - Date.parse(f.sched_out)) / 60000) : 0;
-  const oPt = O ? [O[3], O[4]] : null, dPt = D ? [D[3], D[4]] : null;
   // Position. A tracker sighting from the last 15 min is shown as is. Otherwise, while the plane is known to be
   // flying (the flight data says so, or a tracker saw it take off), estimate where it should be: from where it was
   // last seen (or the departure airport) towards the destination, by time. Like Flightradar24 / FlightAware.
@@ -1544,6 +1548,8 @@ function vm(f) {
       pos = { lat: p.lat, lon: p.lon, estimated: true, seenAt: seenAir ? seenAir.at : null, seenPt: seenAir ? [seenAir.lat, seenAir.lon] : null };
     }
   }
+  // Past its expected arrival but seen flying recently (a delay): show the last sighting rather than nothing.
+  if (!pos && inAir && seen && seen.alt > 0) pos = seen;
   // Departure time has passed but nothing shows the plane took off: it may be delayed on the ground.
   const notOff = !inAir && !['landed', 'cancelled', 'diverted'].includes(f.status) && !assumedLanded && dep && now > Date.parse(dep) + 15 * 60000;
 
@@ -1637,6 +1643,7 @@ const bestDep = (d) => d && (d.act_out || d.est_out || d.sched_out);
 const bestArr = (d) => {
   if (!d) return null;
   if (d.act_in) return d.act_in;
+  if (d.eta_live) return d.eta_live; // Flightradar24's expected arrival, from the plane's actual progress
   const given = d.est_in || d.sched_in || null;
   const dep = bestDep(d);
   const dur = d.sched_out && d.sched_in ? Date.parse(d.sched_in) - Date.parse(d.sched_out) : NaN;
@@ -1834,13 +1841,14 @@ async function updatePosition(key, now) {
   const airline = (cs && /^[A-Z]{3}/.test(cs) && cs.slice(0, 3)) || null;
   // Flightradar24 first when it is set up (looked up by flight number, so no callsign mix-ups); the free networks otherwise.
   const fr = await fr24Try(c.ident);
-  const r = fr && fr.pos ? { pos: fr.pos, hex: fr.hex, cs: fr.cs, how: 'fr24', reached: true }
+  const r = fr && fr.pos ? { pos: fr.pos, hex: fr.hex, cs: fr.cs, how: 'fr24', reached: true, eta: fr.eta }
     : await findPlane({ hex: (c.adsb && c.adsb.hex) || d.hex || null, callsign: cs, airline, from, to, expect, exclude });
   const p = r.pos;
   ch.posNote = p ? null : r.reached ? 'Not seen by the free tracking networks yet' : "Couldn't reach the free tracking networks from this phone";
   if (p) {
     ch.adsb = { hex: r.hex || null, cs: r.cs || null, how: r.how === 'hex' && c.adsb ? c.adsb.how : r.how };
     const data = { ...d, position: p };
+    if (r.eta && !p.onGround) data.eta_live = r.eta;
     if (!data.act_out && !p.onGround && p.alt > 1500) { data.act_out = p.at; data.status = 'departed'; }
     if (data.act_out && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && (isNaN(arr) || Math.abs(now - arr) < 2 * 3600e3)) {
       data.act_in = p.at; data.status = 'landed'; data.position = null;
