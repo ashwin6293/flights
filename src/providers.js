@@ -85,15 +85,12 @@ export async function aviationstack(ident, date, key) {
   out.aircraft = f.aircraft?.iata || null;
   out.ident_icao = String((op ? op.flight_icao : f.flight?.icao) || '').toUpperCase() || null;
   out.hex = f.aircraft?.icao24 ? String(f.aircraft.icao24).toLowerCase() : null; // the plane's transponder code, when given
-  if (f.live && f.live.latitude != null) {
-    out.position = { lat: f.live.latitude, lon: f.live.longitude, heading: Math.round(f.live.direction || 0), alt: Math.round((f.live.altitude || 0) * 3.281),
-      speed: Math.round(f.live.speed_horizontal || 0), at: f.live.updated ? new Date(f.live.updated).toISOString() : new Date().toISOString(), fresh: true };
-  }
+  // Aviationstack is used for times, gates and belts only. Its position and its "active" status are ignored:
+  // "active" often appears hours before take-off. Whether a plane is flying, and where, comes only from
+  // Flightradar24 and the tracking networks.
   const st = f.flight_status;
-  out.status = st === 'cancelled' ? 'cancelled' : st === 'diverted' ? 'diverted' : st === 'landed' ? 'landed' : st === 'active' ? 'departed' : 'scheduled';
-  // The status often lags: an actual take-off or landing time is the stronger signal.
+  out.status = st === 'cancelled' ? 'cancelled' : st === 'diverted' ? 'diverted' : st === 'landed' ? 'landed' : 'scheduled';
   if (out.act_in && !['cancelled', 'diverted'].includes(out.status)) out.status = 'landed';
-  else if (out.act_out && out.status === 'scheduled') out.status = 'departed';
   if (f.departure?.delay && out.sched_out && !out.est_out) out.est_out = new Date(Date.parse(out.sched_out) + f.departure.delay * 60000).toISOString();
   return { found: true, data: out };
 }

@@ -122,7 +122,7 @@ function flightRow(fid, flid, f) {
   return {
     id: flid, fid, key, ident: f.ident, flight_date: f.date, airline: wrongAirline ? null : d.airline || null,
     origin: d.origin || f.from || null, dest: d.dest || f.to || null,
-    sched_out: d.sched_out || null, est_out: d.est_out || null, act_out: d.act_out || null, act_out_air: !!d.act_out_air,
+    sched_out: d.sched_out || null, est_out: d.est_out || null, act_out: d.act_out || null, act_out_air: !!d.act_out_air, air_seen: d.air_seen || null,
     sched_in: d.sched_in || null, est_in: d.est_in || null, act_in: d.act_in || null, eta_live: d.eta_live || null,
     status: c.data ? d.status : 'pending',
     gate_out: d.gate_out, terminal_out: d.terminal_out, gate_in: d.gate_in, terminal_in: d.terminal_in, baggage: d.baggage, aircraft: d.aircraft, aircraft_reg: d.aircraft_reg || null, diverted_to: d.diverted_to || null,
@@ -160,9 +160,11 @@ function vm(f) {
   const goalPt = V ? [V[3], V[4]] : dPt;
   const seenNearDest = f.pos_lat != null && f.pos_at && goalPt && distanceKm([f.pos_lat, f.pos_lon], goalPt) < 40 && (f.pos_alt || 0) < 12000
     && now - Date.parse(f.pos_at) > 12 * 60000;
-  const assumedLanded = f.status === 'departed' && !f.act_in && (seenNearDest || (arr && now > Date.parse(arr) + 30 * 60000 && !posFresh));
+  // Flying only if Flightradar24 or a tracking network has seen it in the air. Aviationstack's word never counts.
+  const airSeen = !!(f.air_seen || f.act_out_air || (f.pos_src && f.pos_alt > 0));
+  const assumedLanded = f.status === 'departed' && airSeen && !f.act_in && (seenNearDest || (arr && now > Date.parse(arr) + 30 * 60000 && !posFresh));
   const landedKnown = !!f.act_in && ['scheduled', 'departed'].includes(f.status);
-  const inAir = f.status === 'departed' && !assumedLanded && !landedKnown;
+  const inAir = f.status === 'departed' && airSeen && !assumedLanded && !landedKnown;
   const delay = !f.act_out && f.est_out && f.sched_out ? Math.round((Date.parse(f.est_out) - Date.parse(f.sched_out)) / 60000) : 0;
   // Position. A tracker sighting from the last 15 min is shown as is. Otherwise, while the plane is known to be
   // flying (the flight data says so, or a tracker saw it take off), estimate where it should be: from where it was
@@ -197,6 +199,7 @@ function vm(f) {
   else if (f.status === 'pending' || !dep) [statusKey, label, cls] = ['pending', 'Waiting for times', 'st-idle'];
   else if (delay >= 15) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
   if (notOff && statusKey === 'ok') [label, cls] = ['Awaiting take-off', 'st-idle'];
+  else if (statusKey === 'ok' && dep && now > Date.parse(dep)) [label, cls] = ['Departing', 'st-ok']; // departure time passed, take-off not seen yet
   // Loading: first details or first location check on the way, or a today's flight not looked up yet.
   const loading = S.loading.has(f.key) || (statusKey === 'pending' && !f.checked_at && !f.lookup_note && f.flight_date <= todayKey() && f.flight_date >= addDays(todayKey(), -1));
 
@@ -213,7 +216,8 @@ function vm(f) {
 
   let mid = '';
   // Seen on the ground at the departure airport in the last 15 min: still taxiing out.
-  const taxiing = inAir && seen && seenMins <= 15 && !(seen.alt > 0) && oPt && distanceKm([seen.lat, seen.lon], oPt) < 30;
+  const taxiing = !landedKnown && !assumedLanded && !['landed', 'cancelled', 'diverted'].includes(f.status) && seen && seen.src && seenMins <= 15
+    && !(seen.alt > 0) && (inAir || (seen.speed || 0) > 15) && oPt && distanceKm([seen.lat, seen.lon], oPt) < 30;
   if (taxiing) { [label, cls] = ['Departing', 'st-air']; mid = `Taxiing at ${oCity}`; }
   else if (inAir && V) mid = `Diverting to ${V[1] || f.diverted_to}`;
   else if (inAir) mid = `${Math.round(progress * 100)}% · ${landsIn > 0 ? 'lands in ' + dur(landsIn) : 'landing'}`;
@@ -385,18 +389,25 @@ function describeChanges(was, now) {
   return ev;
 }
 
+// Has Flightradar24 or a tracking network seen this plane in the air? (Aviationstack never counts.)
+function airSeenIn(d) {
+  return !!(d && (d.air_seen || d.act_out_air || (d.position && d.position.src && d.position.alt > 0 && !d.position.onGround)));
+}
+
 // Changes to save for new flight data: the data itself, events, what changed, flown path.
 function changesFor(key, c, data) {
   const was = c.data || null;
   const ch = {};
   if (was) {
     if (!data.act_out && was.act_out) { data.act_out = was.act_out; if (was.act_out_air) data.act_out_air = true; }
-    for (const kf of ['act_in', 'eta_live', 'diverted_to', 'aircraft_reg']) if (!data[kf] && was[kf]) data[kf] = was[kf];
+    for (const kf of ['act_in', 'eta_live', 'diverted_to', 'aircraft_reg', 'air_seen']) if (!data[kf] && was[kf]) data[kf] = was[kf];
     const rank = { scheduled: 1, departed: 2, diverted: 3, landed: 4, cancelled: 5 };
     if ((rank[was.status] || 0) > (rank[data.status] || 0)) data.status = was.status;
     if (!data.position && was.position && data.status === 'departed') data.position = was.position;
     if (!data.gate_out && was.gate_out) data.gate_out = was.gate_out;
   }
+  // "In the air" only on a tracker's word (Flightradar24 or the free networks saw it airborne).
+  if (data.status === 'departed' && !airSeenIn(data)) { data.status = 'scheduled'; data.position = null; }
   // A known landing time means it has landed, whatever the status says.
   if (data.act_in && ['scheduled', 'departed'].includes(data.status)) { data.status = 'landed'; data.position = null; }
   if (data.status === 'landed') delete data.eta_live;
@@ -524,20 +535,21 @@ async function updatePositionNow(key, now) {
     if (r.reg) data.aircraft_reg = r.reg;
     if (r.type && !data.aircraft) data.aircraft = r.type;
     // Flightradar24 shows the plane heading somewhere else: a diversion (or a return to the departure airport).
-    if (r.dest && d.dest && r.dest !== d.dest && !p.onGround && S.airports[r.dest] && data.act_out) data.diverted_to = r.dest;
-    if (!data.act_out && !p.onGround && p.alt > 1500) {
-      // Seen climbing near the departure airport: that's (about) when it took off. First seen far away
-      // (e.g. the flight was added mid-air): it's flying, but the take-off time isn't known.
+    if (!p.onGround && p.alt > 1500 && !['landed', 'cancelled'].includes(data.status)) {
+      // Seen in the air: it has taken off. Seen climbing near the departure airport without a take-off time:
+      // that's (about) when it took off. First seen far away (added mid-air): flying, take-off time unknown.
+      if (!data.air_seen) data.air_seen = p.at;
       const nearOrigin = from && distanceKm([from.lat, from.lon], [p.lat, p.lon]) < 60;
-      if (nearOrigin) { data.act_out = p.at; data.act_out_air = true; }
+      if (!data.act_out && nearOrigin) { data.act_out = p.at; data.act_out_air = true; }
       data.status = 'departed';
     }
+    if (r.dest && d.dest && r.dest !== d.dest && !p.onGround && S.airports[r.dest] && data.air_seen) data.diverted_to = r.dest;
     // Landed = slow on the ground within 30 km of where it is going (never while taxiing out at the departure airport).
     const goingTo = S.airports[data.diverted_to || data.dest];
     const nearGoal = goingTo && distanceKm([p.lat, p.lon], [goingTo[3], goingTo[4]]) < 30;
-    if (data.act_out && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && nearGoal) {
+    if (data.air_seen && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && nearGoal) {
       data.act_in = p.at; data.status = 'landed'; data.position = null;
-    } else if (!data.act_out && !['landed', 'cancelled'].includes(data.status) && p.onGround && p.speed < 120 && nearGoal
+    } else if (!data.air_seen && !['landed', 'cancelled'].includes(data.status) && p.onGround && p.speed < 120 && nearGoal
       && !isNaN(dep) && now > dep + 20 * 60000) {
       // First seen already on the ground at the destination (take-off was never reported): it has landed.
       data.act_in = p.at; data.status = 'landed'; data.position = null;
