@@ -102,7 +102,7 @@ function peopleOf(fid) {
   const f = fam(fid);
   return Object.entries((f && f.doc.people) || {})
     .map(([id, p]) => ({ id, fid, name: p.name, is_guest: p.guest ? 1 : 0, color: p.color, created: p.createdAt || '' }))
-    .sort((a, b) => a.is_guest - b.is_guest || a.created.localeCompare(b.created));
+    .sort((a, b) => a.is_guest - b.is_guest || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
 const personOf = (fid, pid) => peopleOf(fid).find((p) => p.id === String(pid));
 const myPersonId = (fid) => { const f = fam(fid); return f && f.members[S.uid] ? f.members[S.uid].personId : null; };
@@ -265,7 +265,8 @@ function vm(f) {
     dep, arr: arrShown, depText: fmt(dep), arrText: fmt(arrShown), plus: dep && arrShown && dayKey(arrShown) > dayKey(dep) ? '+1' : '',
     statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos: loading ? null : pos, tags, notOff: loading ? false : notOff, loading, posChecked: f.pos_checked || null,
     heading: pos && pos.estimated && dPt ? bearing([pos.lat, pos.lon], dPt) : f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
-    track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id),
+    track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id)
+      .sort((a, b) => a.is_guest - b.is_guest || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
     notice: f.notice, note: waitNote, checkedAt: f.checked_at, bestMatch: f.pos_how === 'route' && !!pos && !pos.estimated, famNames: [fam(f.fid) ? fam(f.fid).name : ''],
   };
 }
@@ -276,7 +277,7 @@ function mergeDuplicates(vms) {
   for (const v of vms) {
     const prev = byKey.get(v.key);
     if (!prev) { byKey.set(v.key, v); continue; }
-    prev.travellers = prev.travellers.concat(v.travellers);
+    prev.travellers = prev.travellers.concat(v.travellers).sort((a, b) => a.is_guest - b.is_guest || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     prev.famNames = [...new Set(prev.famNames.concat(v.famNames))];
   }
   return [...byKey.values()];
@@ -1016,6 +1017,9 @@ function updatedLine(v) {
 
 const srcName = (src) => (src === 'fr24' ? 'Flightradar24' : src);
 
+// "1:45" until Check now comes back.
+const waitText = (until) => { const s = Math.max(0, Math.ceil((until - Date.now()) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
 // Location box: when the plane's location was last updated, plus a clear "Check now" button.
 // page = true on the flight page (adds the "Best match" explainer and fuller wording).
 function liveBox(v, { page = false, flight = null } = {}) {
@@ -1054,6 +1058,7 @@ function liveBox(v, { page = false, flight = null } = {}) {
     <div class="live-info"><div class="live-main"><span class="dot" aria-hidden="true"></span>${esc(main)}</div>
       ${sub.length ? `<div class="live-sub">${sub.join(' · ')}</div>` : ''}</div>
     <button class="check-btn" data-act="${page ? 'refresh' : 'refresh-card'}" data-id="${v.key}" data-ready-at="${readyAt}"${Date.now() < readyAt ? ' hidden' : ''}>${ICON.refresh}<span>Check now</span></button>
+    <span class="check-wait" data-wait-until="${readyAt}"${Date.now() < readyAt ? '' : ' hidden'}>Check again in <b>${waitText(readyAt)}</b></span>
   </div>${page && v.bestMatch && S.whyMatch ? whyMatchBox(flight, v) : ''}`;
 }
 
@@ -1139,7 +1144,8 @@ function renderHome() {
   for (const p of people) if (!p.is_guest && !byName.has(personKey(p))) byName.set(personKey(p), { id: personKey(p), name: p.name, color: p.color });
   const hasGuests = people.some((p) => p.is_guest);
   if (S.filter !== 'all' && !(S.filter === 'guests' ? hasGuests : byName.has(S.filter))) S.filter = 'all';
-  const chips = byName.size + (hasGuests ? 1 : 0) > 1 ? [{ id: 'all', name: 'Everyone', color: 'var(--accent)' }, ...byName.values()]
+  const named = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const chips = byName.size + (hasGuests ? 1 : 0) > 1 ? [{ id: 'all', name: 'Everyone', color: 'var(--accent)' }, ...named]
     .concat(hasGuests ? [{ id: 'guests', name: 'Guests', color: '#8A6F5A' }] : [])
     .map((c) => `<button class="chip" data-act="filter" data-id="${c.id}" aria-pressed="${String(S.filter) === String(c.id)}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join('') : '';
   const n = (k) => `${k} flight${k === 1 ? '' : 's'}`;
@@ -1500,7 +1506,7 @@ function renderPeople() {
   const row = (p) => `<div class="prow"><a href="#/?p=${p.id}" data-fam="${fid}">${avatar(p, 'lg')}<span class="grow"><b>${esc(p.name)}${p.is_guest ? ' <span class="tag">GUEST</span>' : ''}</b>${personLine(fid, p)}</span></a>
     <button class="icon-btn" style="border:0;background:transparent" data-act="remove-person" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">${ICON.x}</button></div>`;
   const admins = f.doc.admins || [];
-  const memberRows = Object.entries(f.members).sort((a, b) => (a[1].joinedAt || '').localeCompare(b[1].joinedAt || '')).map(([uid, m]) => {
+  const memberRows = Object.entries(f.members).sort((a, b) => memberName(fid, a[0], a[1]).localeCompare(memberName(fid, b[0], b[1]), undefined, { sensitivity: 'base' })).map(([uid, m]) => {
     const isAdm = admins.includes(uid), isMe = uid === S.uid;
     const actions = f.isAdmin && !isMe
       ? `<div class="h-row" style="gap:6px">${isAdm ? `<button class="btn small mini" data-act="unmake-admin" data-id="${uid}">Remove admin</button>` : `<button class="btn small mini" data-act="make-admin" data-id="${uid}">Make admin</button>`}
@@ -2049,7 +2055,16 @@ document.addEventListener('visibilitychange', () => {
   refreshDue({ positions: true });
 });
 // "Check now" appears once the location is 2 minutes old, without redrawing the screen.
-setInterval(() => { for (const b of document.querySelectorAll('[data-ready-at]')) b.hidden = Date.now() < Number(b.dataset.readyAt); }, 10000);
+// Every second: bring Check now back when its wait is over, and count the wait down.
+setInterval(() => {
+  const now = Date.now();
+  for (const b of document.querySelectorAll('[data-ready-at]')) b.hidden = now < Number(b.dataset.readyAt);
+  for (const w of document.querySelectorAll('[data-wait-until]')) {
+    const until = Number(w.dataset.waitUntil);
+    w.hidden = now >= until;
+    if (!w.hidden) w.querySelector('b').textContent = waitText(until);
+  }
+}, 1000);
 
 // ---------------- start ----------------
 function startWatching() {
