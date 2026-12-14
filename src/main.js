@@ -189,7 +189,7 @@ function vm(f) {
   // Past its expected arrival but seen flying recently (a delay): show the last sighting rather than nothing.
   if (!pos && inAir && seen && seen.alt > 0) pos = seen;
   // Departure time has passed but nothing shows the plane took off: it may be delayed on the ground.
-  const notOff = !inAir && !['landed', 'cancelled', 'diverted'].includes(f.status) && !assumedLanded && !landedKnown && dep && now > Date.parse(dep) + 15 * 60000;
+  const notOff = !inAir && !['landed', 'cancelled', 'diverted'].includes(f.status) && !assumedLanded && !landedKnown && dep && now > Date.parse(dep) + 20 * 60000;
 
   let statusKey = 'ok', label = 'On schedule', cls = 'st-ok';
   if (f.status === 'cancelled') [statusKey, label, cls] = ['cancelled', 'Cancelled', 'st-bad'];
@@ -198,7 +198,7 @@ function vm(f) {
   else if (inAir) [statusKey, label, cls] = ['air', V ? 'Diverting' : 'In the air', V ? 'st-bad' : 'st-air'];
   else if (f.status === 'pending' || !dep) [statusKey, label, cls] = ['pending', 'Waiting for times', 'st-idle'];
   else if (delay >= 15) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
-  if (notOff && statusKey === 'ok') [label, cls] = ['Awaiting take-off', 'st-idle'];
+  if (notOff && ['ok', 'delayed'].includes(statusKey)) [statusKey, label, cls] = ['delayed', 'Delayed', 'st-warn'];
   else if (statusKey === 'ok' && dep && now > Date.parse(dep)) [label, cls] = ['Departing', 'st-ok']; // departure time passed, take-off not seen yet
   // Loading: first details or first location check on the way, or a today's flight not looked up yet.
   const loading = S.loading.has(f.key) || (statusKey === 'pending' && !f.checked_at && !f.lookup_note && f.flight_date <= todayKey() && f.flight_date >= addDays(todayKey(), -1));
@@ -224,12 +224,18 @@ function vm(f) {
   else if (statusKey === 'landed') mid = V ? `Landed in ${V[1] || f.diverted_to}${assumedLanded ? ' (est.)' : ''}` : assumedLanded ? 'Landed (est.)' : 'Landed';
   else if (statusKey === 'cancelled') mid = '';
   else if (departsIn != null && departsIn > 0 && departsIn < 24 * 60) mid = `Departs in ${dur(departsIn)}`;
-  else if (notOff) mid = 'Not seen taking off yet';
-  else if (departsIn != null && departsIn <= 0) mid = 'Departing';
+  else if (notOff) mid = `Yet to take off · ${dur(-departsIn)} past ${fmt(dep)}`;
+  else if (departsIn != null && departsIn <= 0) mid = 'Yet to take off';
 
+  // Shown arrival: a plane still on the ground after its departure time can't arrive before now + flight length.
+  let arrShown = arr;
+  if (dep && arr && !inAir && ['ok', 'delayed'].includes(statusKey) && now > Date.parse(dep) && f.sched_out && f.sched_in) {
+    const earliest = now + (Date.parse(f.sched_in) - Date.parse(f.sched_out));
+    if (earliest > Date.parse(arr)) arrShown = new Date(Math.ceil(earliest / 60000) * 60000).toISOString();
+  }
   const local = [];
   if (dep && oTz !== IST) local.push(`Departs ${fmt(dep, oTz)} local time in ${oCity}`);
-  if (arr && dTz !== IST) local.push(`Arrives ${fmt(arr, dTz)} local time in ${dCity}`);
+  if (arrShown && dTz !== IST) local.push(`Arrives ${fmt(arrShown, dTz)} local time in ${dCity}`);
 
   const depKey = dep ? dayKey(dep) : f.flight_date;
   const today = todayKey();
@@ -256,7 +262,7 @@ function vm(f) {
 
   return {
     f, id: f.id, fid: f.fid, key: f.key, code: pretty(f.ident), airline: f.airline || '', o: f.origin || '???', d: f.dest || '???', oCity, dCity, oTz, dTz,
-    dep, arr, depText: fmt(dep), arrText: fmt(arr), plus: dep && arr && dayKey(arr) > dayKey(dep) ? '+1' : '',
+    dep, arr: arrShown, depText: fmt(dep), arrText: fmt(arrShown), plus: dep && arrShown && dayKey(arrShown) > dayKey(dep) ? '+1' : '',
     statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos: loading ? null : pos, tags, notOff: loading ? false : notOff, loading, posChecked: f.pos_checked || null,
     heading: pos && pos.estimated && dPt ? bearing([pos.lat, pos.lon], dPt) : f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
     track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id),
@@ -561,21 +567,41 @@ async function updatePositionNow(key, now) {
 }
 
 // Refresh button: position is free so always fetched; times only if older than 30 minutes.
+// Check now: fetch fresh times (if the last fetch is over 10 min old) and look for the plane (from 60 min
+// before departure), then say what changed. Manual time fetches are capped at 6 per flight to protect
+// the free monthly lookups; Flightradar24 checks are cheap and not capped.
 async function refreshOne(key) {
   const c = S.cache[key];
   if (!c) return '';
   const now = Date.now();
   if (S.mode === 'demo') { await lookupFlight(key, { force: true }); return 'Up to date'; }
-  const parts = [];
-  if (inAirWindow(c.data, now)) parts.push((await updatePosition(key, now)) ? 'Position updated' : 'No new position yet');
-  const fresh = S.cache[key];
-  const last = fresh.fetchedAt ? Date.parse(fresh.fetchedAt) : 0;
   const near = c.date <= addDays(todayKey(), 1) && c.date >= addDays(todayKey(), -1);
-  if (!near) parts.push('times appear on the day of travel');
-  else if (!fresh.data || now - last > 30 * 60000) { await lookupFlight(key, { force: true }); parts.push('times checked'); }
-  else parts.push(`times checked ${ago(fresh.fetchedAt)}`);
-  const msg = parts.join(' · ');
-  return msg.charAt(0).toUpperCase() + msg.slice(1);
+  if (!near) return 'Times appear on the day of travel';
+  const before = c.data ? { dep: bestDep(c.data), arr: bestArr(c.data), gate: c.data.gate_out, status: c.data.status } : null;
+  const last = c.fetchedAt ? Date.parse(c.fetchedAt) : 0;
+  let fetched = false;
+  if (!c.data || (now - last > 10 * 60000 && (c.manualLookups || 0) < 6)) {
+    await lookupFlight(key, { force: true });
+    fetched = true;
+    if (S.cache[key] && c.data) saveCache(key, { manualLookups: (c.manualLookups || 0) + 1 });
+  }
+  let found = null;
+  const d = S.cache[key] && S.cache[key].data;
+  const dep = d ? Date.parse(bestDep(d)) : NaN;
+  const posWindow = d && !d.act_in && !['landed', 'cancelled'].includes(d.status) && !isNaN(dep) && now >= dep - 60 * 60000
+    && now <= Date.parse(bestArr(d) || bestDep(d)) + 90 * 60000;
+  if (posWindow) found = await updatePosition(key, now);
+  const a = S.cache[key] && S.cache[key].data;
+  if (!a) return 'Still looking for this flight';
+  const msgs = [];
+  if (before && a.status === 'cancelled' && before.status !== 'cancelled') msgs.push('Cancelled');
+  if (before && before.dep && bestDep(a) && Math.abs(Date.parse(bestDep(a)) - Date.parse(before.dep)) >= 60000 && !a.act_out_air) msgs.push(`Departure now ${fmt(bestDep(a))} (was ${fmt(before.dep)})`);
+  if (before && a.gate_out && a.gate_out !== before.gate) msgs.push(`Gate ${a.gate_out}`);
+  if (found) msgs.push('Location updated');
+  if (msgs.length) return msgs.join(' · ');
+  const when = fetched ? 'just now' : ago(S.cache[key].fetchedAt);
+  if (posWindow && !found) return `No change · not seen in the air yet · times checked ${when}`;
+  return `No change · departs ${fmt(bestDep(a))} · times checked ${when}`;
 }
 
 // Times: every minute while the app is on screen (lookups only when a slot is due).
@@ -1048,7 +1074,9 @@ function timeNote(v, side, long = false) {
   if (!sched || !shown) return '';
   const basis = side === 'dep' ? (f.act_out && !f.act_out_air ? f.act_out : !f.act_out ? f.est_out || f.sched_out : f.est_out)
     : v.statusKey === 'landed' && !f.act_in ? null : shown; // an unconfirmed landing has no real arrival time to judge
-  const p = basis ? punct(sched, basis) : null;
+  // Not taken off yet and its departure time has passed: it is at least as late as now.
+  const waiting = side === 'dep' && !f.act_out && ['ok', 'delayed'].includes(v.statusKey) && basis && Date.now() > Date.parse(basis);
+  const p = basis ? punct(sched, waiting ? new Date().toISOString() : basis) : null;
   const parts = [];
   if (fmt(shown) !== fmt(sched)) parts.push(`<span class="sch">${long ? 'Scheduled' : 'Sched'} ${fmt(sched)}</span>`);
   if (side === 'dep' && f.act_out_air && !p) parts.push('<span class="sch">take-off time</span>');
