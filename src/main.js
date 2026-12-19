@@ -242,10 +242,8 @@ function vm(f) {
   // A flight moves to "Earlier flights" 2 hours after it lands (or should have landed, allowing for delays).
   // Without any times, it moves once its date has passed.
   const finished = arr ? now > Date.parse(arr) + 2 * 3600e3 && !(inAir && posFresh) : f.flight_date < today;
-  // "Next 24 hours": departing within 24 h (by its best known time), already flying, or landed under 2 h ago.
-  // Without any times it goes by date: today's flights count, later ones are upcoming.
-  const soon = dep ? Date.parse(dep) - now <= 24 * 3600e3 : f.flight_date <= today;
-  const group = finished ? 'past' : soon ? 'today' : 'upcoming';
+  // Sections by departure day (IST): Today (incl. overnight flights still going), Tomorrow, then Upcoming.
+  const group = finished ? 'past' : depKey <= today ? 'today' : depKey === addDays(today, 1) ? 'tomorrow' : 'upcoming';
   if (finished && notOff) { [label, cls] = ['No live data', 'st-idle']; mid = ''; }
   if (loading) { [label, cls] = ['Loading…', 'st-idle loading']; mid = 'Getting the latest details…'; }
 
@@ -886,7 +884,7 @@ function tapPlace(el) {
   if (el.closest('.fam-switch')) return 'Family menu';
   if (el.closest('details.past')) return 'Earlier flights';
   if (el.closest('.card.up')) return 'Upcoming flight card';
-  if (el.closest('.card')) return 'Next 24 hours card';
+  if (el.closest('.card')) { const sec = el.closest('[data-section]'); return `${sec ? sec.dataset.section : 'Flight'} card`; }
   const pick = el.closest('.people-pick');
   if (pick) { const l = pick.parentElement && pick.parentElement.querySelector('.f-label'); return l ? l.textContent.trim() : "Who's travelling"; }
   const panel = el.closest('.panel, section, form');
@@ -1102,7 +1100,7 @@ function todayCard(v) {
   const over = v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}"${v.pos.estimated ? ' data-est="1"' : ''}>${ICON.pin}<span>Locating…</span></div>` : '';
   const href = `#/flight/${v.fid}/${v.id}`;
   return `<div class="card">
-    <div class="h-row"><a class="grow card-link" href="${href}"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:11px">${v.depKey !== todayKey() ? `<span class="date-tag" style="margin-right:6px">${esc(v.depKey === addDays(todayKey(), 1) ? 'Tomorrow · ' : '')}${esc(dayLabel(v.depKey))}</span>` : ''}${esc(v.airline)} ${famTag(v)}</div></a>
+    <div class="h-row"><a class="grow card-link" href="${href}"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:11px">${v.depKey < todayKey() ? `<span class="date-tag" style="margin-right:6px">${esc(dayLabel(v.depKey))}</span>` : ''}${esc(v.airline)} ${famTag(v)}</div></a>
       <span class="status ${v.cls}">${esc(v.label)}</span></div>
     <a class="card-link" href="${href}">
     ${tagRow(v)}
@@ -1141,6 +1139,7 @@ function renderHome() {
   const shown = merged.filter(matchesFilter);
   const sortKey = (v) => v.dep || v.depKey + 'T12';
   const today = shown.filter((v) => v.group === 'today').sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const tomorrow = shown.filter((v) => v.group === 'tomorrow').sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const upcoming = shown.filter((v) => v.group === 'upcoming').sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const past = shown.filter((v) => v.group === 'past').sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
   // Person chips: everyone in the families being viewed, each name once.
@@ -1161,8 +1160,10 @@ function renderHome() {
   if (!anyPeople) body = `<div class="empty" style="margin-top:24px">Start by adding the people in your family.<br><br><a class="btn primary" href="#/people">Add people</a></div>`;
   else if (!merged.length) body = `<div class="empty" style="margin-top:24px">No flights yet.<br><br><a class="btn primary" href="#/add">Add a flight</a></div>`;
   else body = `
-      <div class="section-head"><h2 class="section">Next 24 hours</h2><span class="count">${n(today.length)}</span></div>
-      ${today.length ? `<div class="list">${today.map(todayCard).join('')}</div>` : `<div class="empty">No one${S.filter === 'all' ? '' : ' in this filter'} is flying in the next 24 hours.</div>`}
+      <div class="section-head"><h2 class="section">Today</h2><span class="count">${esc(dayLabel(todayKey()))} · ${n(today.length)}</span></div>
+      ${today.length ? `<div class="list" data-section="Today">${today.map(todayCard).join('')}</div>` : `<div class="empty">No one${S.filter === 'all' ? '' : ' in this filter'} is flying today.</div>`}
+      <div class="section-head" style="margin-top:28px"><h2 class="section">Tomorrow</h2><span class="count">${esc(dayLabel(addDays(todayKey(), 1)))} · ${n(tomorrow.length)}</span></div>
+      ${tomorrow.length ? `<div class="list" data-section="Tomorrow">${tomorrow.map(todayCard).join('')}</div>` : `<div class="empty">No one${S.filter === 'all' ? '' : ' in this filter'} is flying tomorrow.</div>`}
       <div class="section-head" style="margin-top:28px"><h2 class="section">Upcoming</h2><span class="count">${n(upcoming.length)}</span></div>
       ${upcoming.length ? `<div class="list" style="gap:12px">${upcoming.map(upcomingCard).join('')}</div>` : `<div class="empty">No upcoming flights${S.filter === 'all' ? '' : ' for this filter'}.</div>`}
       ${past.length ? `<details class="past" data-past ${S.pastOpen ? 'open' : ''}>
