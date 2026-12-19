@@ -242,7 +242,10 @@ function vm(f) {
   // A flight moves to "Earlier flights" 2 hours after it lands (or should have landed, allowing for delays).
   // Without any times, it moves once its date has passed.
   const finished = arr ? now > Date.parse(arr) + 2 * 3600e3 && !(inAir && posFresh) : f.flight_date < today;
-  const group = finished ? 'past' : depKey > today ? 'upcoming' : 'today';
+  // "Next 24 hours": departing within 24 h (by its best known time), already flying, or landed under 2 h ago.
+  // Without any times it goes by date: today's flights count, later ones are upcoming.
+  const soon = dep ? Date.parse(dep) - now <= 24 * 3600e3 : f.flight_date <= today;
+  const group = finished ? 'past' : soon ? 'today' : 'upcoming';
   if (finished && notOff) { [label, cls] = ['No live data', 'st-idle']; mid = ''; }
   if (loading) { [label, cls] = ['Loading…', 'st-idle loading']; mid = 'Getting the latest details…'; }
 
@@ -406,8 +409,10 @@ function changesFor(key, c, data) {
   const was = c.data || null;
   const ch = {};
   if (was) {
-    if (!data.act_out && was.act_out) { data.act_out = was.act_out; if (was.act_out_air) data.act_out_air = true; }
-    for (const kf of ['act_in', 'eta_live', 'diverted_to', 'aircraft_reg', 'air_seen']) if (!data[kf] && was[kf]) data[kf] = was[kf];
+    // Flightradar24 / tracker times always win over Aviationstack's.
+    if (was.act_out_air || (!data.act_out && was.act_out)) { data.act_out = was.act_out; data.act_out_air = !!was.act_out_air; }
+    if (was.act_in_air || (!data.act_in && was.act_in)) { data.act_in = was.act_in; data.act_in_air = !!was.act_in_air; }
+    for (const kf of ['eta_live', 'diverted_to', 'aircraft_reg', 'air_seen']) if (!data[kf] && was[kf]) data[kf] = was[kf];
     const rank = { scheduled: 1, departed: 2, diverted: 3, landed: 4, cancelled: 5 };
     if ((rank[was.status] || 0) > (rank[data.status] || 0)) data.status = was.status;
     if (!data.position && was.position && data.status === 'departed') data.position = was.position;
@@ -547,7 +552,7 @@ async function updatePositionNow(key, now) {
       // that's (about) when it took off. First seen far away (added mid-air): flying, take-off time unknown.
       if (!data.air_seen) data.air_seen = p.at;
       const nearOrigin = from && distanceKm([from.lat, from.lon], [p.lat, p.lon]) < 60;
-      if (!data.act_out && nearOrigin) { data.act_out = p.at; data.act_out_air = true; }
+      if (!data.act_out_air && nearOrigin) { data.act_out = p.at; data.act_out_air = true; } // Flightradar24's take-off beats Aviationstack's gate time
       data.status = 'departed';
     }
     if (r.dest && d.dest && r.dest !== d.dest && !p.onGround && S.airports[r.dest] && data.air_seen) data.diverted_to = r.dest;
@@ -555,11 +560,11 @@ async function updatePositionNow(key, now) {
     const goingTo = S.airports[data.diverted_to || data.dest];
     const nearGoal = goingTo && distanceKm([p.lat, p.lon], [goingTo[3], goingTo[4]]) < 30;
     if (data.air_seen && data.status === 'departed' && (p.onGround || p.alt < 300) && p.speed < 120 && nearGoal) {
-      data.act_in = p.at; data.status = 'landed'; data.position = null;
+      data.act_in = p.at; data.act_in_air = true; data.status = 'landed'; data.position = null;
     } else if (!data.air_seen && !['landed', 'cancelled'].includes(data.status) && p.onGround && p.speed < 120 && nearGoal
       && !isNaN(dep) && now > dep + 20 * 60000) {
       // First seen already on the ground at the destination (take-off was never reported): it has landed.
-      data.act_in = p.at; data.status = 'landed'; data.position = null;
+      data.act_in = p.at; data.act_in_air = true; data.status = 'landed'; data.position = null;
     }
     Object.assign(ch, changesFor(key, c, data));
   }
@@ -881,7 +886,7 @@ function tapPlace(el) {
   if (el.closest('.fam-switch')) return 'Family menu';
   if (el.closest('details.past')) return 'Earlier flights';
   if (el.closest('.card.up')) return 'Upcoming flight card';
-  if (el.closest('.card')) return 'Flying today card';
+  if (el.closest('.card')) return 'Next 24 hours card';
   const pick = el.closest('.people-pick');
   if (pick) { const l = pick.parentElement && pick.parentElement.querySelector('.f-label'); return l ? l.textContent.trim() : "Who's travelling"; }
   const panel = el.closest('.panel, section, form');
@@ -1097,7 +1102,7 @@ function todayCard(v) {
   const over = v.pos ? `<div class="over" data-over="${v.pos.lat},${v.pos.lon}"${v.pos.estimated ? ' data-est="1"' : ''}>${ICON.pin}<span>Locating…</span></div>` : '';
   const href = `#/flight/${v.fid}/${v.id}`;
   return `<div class="card">
-    <div class="h-row"><a class="grow card-link" href="${href}"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:11px">${esc(v.airline)} ${famTag(v)}</div></a>
+    <div class="h-row"><a class="grow card-link" href="${href}"><div class="code">${esc(v.code)}</div><div class="muted" style="font-size:11px">${v.depKey !== todayKey() ? `<span class="date-tag" style="margin-right:6px">${esc(v.depKey === addDays(todayKey(), 1) ? 'Tomorrow · ' : '')}${esc(dayLabel(v.depKey))}</span>` : ''}${esc(v.airline)} ${famTag(v)}</div></a>
       <span class="status ${v.cls}">${esc(v.label)}</span></div>
     <a class="card-link" href="${href}">
     ${tagRow(v)}
@@ -1156,8 +1161,8 @@ function renderHome() {
   if (!anyPeople) body = `<div class="empty" style="margin-top:24px">Start by adding the people in your family.<br><br><a class="btn primary" href="#/people">Add people</a></div>`;
   else if (!merged.length) body = `<div class="empty" style="margin-top:24px">No flights yet.<br><br><a class="btn primary" href="#/add">Add a flight</a></div>`;
   else body = `
-      <div class="section-head"><h2 class="section">Flying today</h2><span class="count">${esc(dayLabel(todayKey()))} · ${n(today.length)}</span></div>
-      ${today.length ? `<div class="list">${today.map(todayCard).join('')}</div>` : `<div class="empty">No one${S.filter === 'all' ? '' : ' in this filter'} is flying today.</div>`}
+      <div class="section-head"><h2 class="section">Next 24 hours</h2><span class="count">${n(today.length)}</span></div>
+      ${today.length ? `<div class="list">${today.map(todayCard).join('')}</div>` : `<div class="empty">No one${S.filter === 'all' ? '' : ' in this filter'} is flying in the next 24 hours.</div>`}
       <div class="section-head" style="margin-top:28px"><h2 class="section">Upcoming</h2><span class="count">${n(upcoming.length)}</span></div>
       ${upcoming.length ? `<div class="list" style="gap:12px">${upcoming.map(upcomingCard).join('')}</div>` : `<div class="empty">No upcoming flights${S.filter === 'all' ? '' : ' for this filter'}.</div>`}
       ${past.length ? `<details class="past" data-past ${S.pastOpen ? 'open' : ''}>
@@ -2133,7 +2138,7 @@ async function seedDemo() {
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-past]')) S.pastOpen = e.target.open; }, true);
 
 // Test hook (only with ?debug in the address). The sample-data mode (startDemo) is only reachable from here, for testing.
-if (location.search.includes('debug')) window.__ff = { S, startDemo, tapWhat, tapPlace, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote, statusDue };
+if (location.search.includes('debug')) window.__ff = { S, startDemo, tapWhat, tapPlace, changesFor, lookupFlight, refreshDue, route, updatePosition, vm, liveBox, timeNote, statusDue };
 
 (async function boot() {
   phLoad();
