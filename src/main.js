@@ -858,7 +858,7 @@ const TAP_WHAT = {
   'unmake-admin': 'Remove admin', 'change-code': 'Change code', 'show-code': 'Show code', 'hide-code': 'Hide code', 'leave-family': 'Leave family',
   'delete-family': 'Delete family', 'i-am': 'This is me', pick: 'Traveller', 'add-fam': 'Family choice', 'scan-fam': 'Family choice',
   'people-fam': 'Family tab', match: 'Passenger match', unmatch: 'Not this passenger', other: 'Also travelling', 'new-from-pass': 'Add passenger from pass',
-  'confirm-add': 'Save flight', 'install-later': 'Install prompt: Not now', 'toggle-person-form': 'Add person', 'remove-person': 'Remove person', 'dev-hide': 'Hide developer options',
+  'confirm-add': 'Save flight', 'install-later': 'Install prompt: Not now', 'install-done': 'Install prompt: Already installed', 'toggle-person-form': 'Add person', 'remove-person': 'Remove person', 'dev-hide': 'Hide developer options',
   'toggle-src': 'Data source names', 'dev-lock': 'Lock developer options', 'fr24-test': 'Flightradar24 test', 'copy-rules': 'Copy rules', 'reset-keys': 'Reset keys',
 };
 // Items whose own words matter (a person's name, a family, a theme) carry them: "Person filter (Neha)".
@@ -1652,7 +1652,8 @@ const CONFIG_OK = () => !!(window.FF_CONFIG && window.FF_CONFIG.firebase && wind
 function installBanner() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const later = Number(ls.get('ff_install_later') || 0);
-  if (standalone || Date.now() < later) return '';
+  // Already installed: Android Chrome can tell (S.appInstalled); iPhone can't, so its banner has "Already installed".
+  if (standalone || S.appInstalled || ls.get('ff_install_done') === '1' || Date.now() < later) return '';
   const ua = navigator.userAgent;
   const isIOS = /iphone|ipad|ipod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   const how = S.installPrompt ? '' : isIOS
@@ -1661,7 +1662,8 @@ function installBanner() {
   return `<div class="install-banner">
     <img src="icon-192.png" alt="" class="ib-icon">
     <div class="grow"><div class="ib-title">Install Family Flights</div>
-      <div class="ib-sub">${how || 'Opens full screen like an app, and alerts work better.'}</div></div>
+      <div class="ib-sub">${how || 'Opens full screen like an app, and alerts work better.'}</div>
+      ${isIOS ? '<button class="ib-link" data-act="install-done">Already installed</button>' : ''}</div>
     ${S.installPrompt ? '<button class="btn primary small" data-act="install">Install</button>' : ''}
     <button class="ib-close" data-act="install-later" aria-label="Not now">×</button>
   </div>`;
@@ -1859,7 +1861,7 @@ async function invite(fid) {
   if (f.isAdmin) { try { code = S.codes[fid] || await S.db.getCode(fid); } catch { /* invite without it */ } }
   const site = `${location.origin}${location.pathname}`;
   const text = `Join our family on Family Flights to see everyone's flights.\n\n`
-    + `1. Open ${site}\n2. Install it when it asks (optional)\n3. Tap "Join a family" and enter:\n`
+    + `1. Open ${site}\n2. Install it when it asks (recommended)\n3. Tap "Join a family" and enter:\n`
     + `Family name: ${f.name}\nFamily code: ${code || 'ask the family admin'}`;
   if (navigator.share) return navigator.share({ title: 'Family Flights', text }).catch(() => {});
   await navigator.clipboard.writeText(text);
@@ -1999,6 +2001,7 @@ document.addEventListener('click', async (e) => {
       case 'why-match':
         S.whyMatch = !S.whyMatch; return route();
       case 'install-later': ls.set('ff_install_later', String(Date.now() + 3 * 864e5)); return route();
+      case 'install-done': ls.set('ff_install_done', '1'); return route();
       case 'install': {
         const pr = S.installPrompt; if (!pr) return;
         S.installPrompt = null; pr.prompt();
@@ -2173,7 +2176,9 @@ if (location.search.includes('debug')) window.__ff = { S, startDemo, tapWhat, ta
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   // Android/desktop Chrome: keep the install prompt so Settings can offer an Install button.
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; route(); });
-  addEventListener('appinstalled', () => { S.installPrompt = null; route(); });
+  addEventListener('appinstalled', () => { S.installPrompt = null; S.appInstalled = true; route(); });
+  // Android Chrome: is Family Flights already installed on this phone? Then no install banner in the browser.
+  if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then((apps) => { if (apps && apps.length) { S.appInstalled = true; route(); } }).catch(() => {});
   document.querySelector('meta[name=theme-color]').content = S.theme === 'dark' ? '#05070D' : '#FFF7EE';
   // The old single-family version stored its data differently; clear it.
   for (const k of ['ff_family', 'ff_local_doc', 'ff_demo_doc', 'ff_me']) ls.set(k, null);

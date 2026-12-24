@@ -344,3 +344,4 @@ details.past .card { opacity: .85; }
 .install-banner .ib-ico svg { width: 13px; height: 13px; vertical-align: -2px; }
 .install-banner .btn.small { flex: none; min-height: 34px; padding: 0 14px; }
 .install-banner .ib-close { flex: none; background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; padding: 4px 6px; cursor: pointer; }
+.install-banner .ib-link { background: none; border: 0; padding: 4px 0 0; font-size: 12px; font-weight: 800; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
