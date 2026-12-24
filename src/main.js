@@ -58,6 +58,7 @@ const sha256 = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-2
 const saveSeen = () => ls.set('ff_seen', JSON.stringify(S.seen));
 
 const ICON = {
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>',
   plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   plusBig: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -857,7 +858,7 @@ const TAP_WHAT = {
   'unmake-admin': 'Remove admin', 'change-code': 'Change code', 'show-code': 'Show code', 'hide-code': 'Hide code', 'leave-family': 'Leave family',
   'delete-family': 'Delete family', 'i-am': 'This is me', pick: 'Traveller', 'add-fam': 'Family choice', 'scan-fam': 'Family choice',
   'people-fam': 'Family tab', match: 'Passenger match', unmatch: 'Not this passenger', other: 'Also travelling', 'new-from-pass': 'Add passenger from pass',
-  'confirm-add': 'Save flight', 'toggle-person-form': 'Add person', 'remove-person': 'Remove person', 'dev-hide': 'Hide developer options',
+  'confirm-add': 'Save flight', 'install-later': 'Install prompt: Not now', 'toggle-person-form': 'Add person', 'remove-person': 'Remove person', 'dev-hide': 'Hide developer options',
   'toggle-src': 'Data source names', 'dev-lock': 'Lock developer options', 'fr24-test': 'Flightradar24 test', 'copy-rules': 'Copy rules', 'reset-keys': 'Reset keys',
 };
 // Items whose own words matter (a person's name, a family, a theme) carry them: "Person filter (Neha)".
@@ -879,6 +880,7 @@ function tapPlace(el) {
   const list = el.closest('.plist');
   if (list) { let h = list.previousElementSibling; while (h && !/^H[23]$/.test(h.tagName)) h = h.previousElementSibling; if (h) return h.textContent.replace(/\s*·.*$/, '').trim(); }
   if (el.closest('.live')) return 'Location box';
+  if (el.closest('.install-banner')) return 'Install prompt';
   if (el.closest('.explain')) return 'Best match info';
   if (el.closest('.chips')) return 'Person filter';
   if (el.closest('.fam-switch')) return 'Family menu';
@@ -1183,6 +1185,7 @@ function renderHome() {
       <a class="btn primary pill" href="#/add" style="min-height:40px;font-size:12px;white-space:nowrap;flex:none">${ICON.plus}Add flight</a>
     </div>
     ${noKey ? `<div class="warn-banner" style="margin-top:12px">Flight times aren't set up yet. The app owner needs to add a data key.</div>` : ''}
+    ${installBanner()}
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     ${body}
   </div>`;
@@ -1645,6 +1648,25 @@ function renderSettings() {
 // ---------------- Welcome, create, join ----------------
 const CONFIG_OK = () => !!(window.FF_CONFIG && window.FF_CONFIG.firebase && window.FF_CONFIG.firebase.apiKey);
 
+// Install prompt shown on Home and Welcome until the app is installed (or "Not now" for 3 days).
+function installBanner() {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const later = Number(ls.get('ff_install_later') || 0);
+  if (standalone || Date.now() < later) return '';
+  const ua = navigator.userAgent;
+  const isIOS = /iphone|ipad|ipod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const how = S.installPrompt ? '' : isIOS
+    ? `Tap <b>Share</b> <span class="ib-ico" aria-hidden="true">${ICON.share}</span> then <b>Add to Home Screen</b>.`
+    : `Open the browser menu <b>⋮</b> and tap <b>Install app</b> or <b>Add to Home screen</b>.`;
+  return `<div class="install-banner">
+    <img src="icon-192.png" alt="" class="ib-icon">
+    <div class="grow"><div class="ib-title">Install Family Flights</div>
+      <div class="ib-sub">${how || 'Opens full screen like an app, and alerts work better.'}</div></div>
+    ${S.installPrompt ? '<button class="btn primary small" data-act="install">Install</button>' : ''}
+    <button class="ib-close" data-act="install-later" aria-label="Not now">×</button>
+  </div>`;
+}
+
 function renderWelcome() {
   setNav(null);
   $app.innerHTML = `<div class="center">
@@ -1653,6 +1675,7 @@ function renderWelcome() {
     ${CONFIG_OK() ? `<a class="btn primary block" href="#/create" data-act="go-live">Create a family</a>
     <a class="btn block" href="#/join" data-act="go-live">Join a family</a>` : `<div class="warn-banner">This copy of the app isn't connected to a database yet. The app owner needs to fill in <b>config.js</b> (see the setup guide).</div>`}
     <a class="how-link" href="#/how">How to use</a>
+    ${installBanner()}
   </div>`;
 }
 
@@ -1828,13 +1851,16 @@ async function deleteFamily(fid, skipConfirm) {
 
 async function invite(fid) {
   const f = fam(fid);
-  // Admins can read the code, so their links include it: whoever opens the link just taps Join.
-  // Changing the family code cancels every link sent before.
+  // The invite carries the plain website link plus the family name and code. The person opens the site,
+  // installs it if they like, then taps "Join a family" and types the two details. (Joining inside the
+  // installed app matters on iPhone, where the Home Screen app is separate from Safari.)
+  // Only admins can read the code; anyone else's invite says to ask an admin.
   let code = null;
-  if (f.isAdmin) { try { code = S.codes[fid] || await S.db.getCode(fid); } catch { /* fall back to a link without it */ } }
-  const link = `${location.origin}${location.pathname}#/join?f=${encodeURIComponent(f.name)}${code ? `&k=${code}` : ''}`;
-  const text = code ? `Join "${f.name}" on Family Flights to see our flights: ${link}`
-    : `Join "${f.name}" on Family Flights to see our flights: ${link}\nAsk the family admin for the 4-digit code.`;
+  if (f.isAdmin) { try { code = S.codes[fid] || await S.db.getCode(fid); } catch { /* invite without it */ } }
+  const site = `${location.origin}${location.pathname}`;
+  const text = `Join our family on Family Flights to see everyone's flights.\n\n`
+    + `1. Open ${site}\n2. Install it when it asks (optional)\n3. Tap "Join a family" and enter:\n`
+    + `Family name: ${f.name}\nFamily code: ${code || 'ask the family admin'}`;
   if (navigator.share) return navigator.share({ title: 'Family Flights', text }).catch(() => {});
   await navigator.clipboard.writeText(text);
   toast('Invite copied. Paste it in WhatsApp.');
@@ -1972,6 +1998,7 @@ document.addEventListener('click', async (e) => {
       }
       case 'why-match':
         S.whyMatch = !S.whyMatch; return route();
+      case 'install-later': ls.set('ff_install_later', String(Date.now() + 3 * 864e5)); return route();
       case 'install': {
         const pr = S.installPrompt; if (!pr) return;
         S.installPrompt = null; pr.prompt();
@@ -2145,7 +2172,8 @@ if (location.search.includes('debug')) window.__ff = { S, startDemo, tapWhat, ta
   phLoad();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   // Android/desktop Chrome: keep the install prompt so Settings can offer an Install button.
-  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; if (location.hash.startsWith('#/settings')) route(); });
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; route(); });
+  addEventListener('appinstalled', () => { S.installPrompt = null; route(); });
   document.querySelector('meta[name=theme-color]').content = S.theme === 'dark' ? '#05070D' : '#FFF7EE';
   // The old single-family version stored its data differently; clear it.
   for (const k of ['ff_family', 'ff_local_doc', 'ff_demo_doc', 'ff_me']) ls.set(k, null);
