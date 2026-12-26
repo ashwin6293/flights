@@ -130,6 +130,7 @@ h2 { margin: 0; font-size: 17px; font-weight: var(--heavy); }
 .times .t { font-size: 19px; font-weight: var(--heavy); font-family: var(--mono); }
 .times .z { font-size: 11px; color: var(--muted); font-family: var(--font); }
 .mid { font-size: 11px; font-weight: 800; color: var(--accent-text); text-align: center; padding-bottom: 4px; }
+.ist { font-size: 10.5px; font-weight: 700; color: var(--muted); margin-top: 1px; white-space: nowrap; }
 .small-line { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .over { font-size: 11px; font-weight: 800; margin-top: 8px; display: flex; gap: 6px; align-items: center; }
 .note { display: flex; gap: 8px; align-items: center; margin-top: 10px; background: var(--note-bg); color: var(--note-ink); border-radius: var(--r-s); padding: 8px 10px; font-size: 11px; font-weight: 700; }

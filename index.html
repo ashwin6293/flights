@@ -149,6 +149,7 @@ h2 { margin: 0; font-size: 17px; font-weight: var(--heavy); }
 .times .t { font-size: 19px; font-weight: var(--heavy); font-family: var(--mono); }
 .times .z { font-size: 11px; color: var(--muted); font-family: var(--font); }
 .mid { font-size: 11px; font-weight: 800; color: var(--accent-text); text-align: center; padding-bottom: 4px; }
+.ist { font-size: 10.5px; font-weight: 700; color: var(--muted); margin-top: 1px; white-space: nowrap; }
 .small-line { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .over { font-size: 11px; font-weight: 800; margin-top: 8px; display: flex; gap: 6px; align-items: center; }
 .note { display: flex; gap: 8px; align-items: center; margin-top: 10px; background: var(--note-bg); color: var(--note-ink); border-radius: var(--r-s); padding: 8px 10px; font-size: 11px; font-weight: 700; }
@@ -1452,6 +1453,9 @@ const S = {
 // ---------------- helpers ----------------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (iso, tz = IST) => (iso ? new Intl.DateTimeFormat('en-GB', { timeZone: tz || IST, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '--:--');
+const tzOf = (code) => { const a = S.airports && S.airports[code]; return (a && a[5]) || IST; };
+// Zone label shown after a time: Indian airports say IST, others say local.
+const zl = (tz) => (tz === IST ? 'IST' : 'local');
 const dayKey = (iso, tz = IST) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(iso ? new Date(iso) : new Date());
 const dayLabel = (key) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(key + 'T12:00:00Z')).replace(',', '');
 const todayKey = () => dayKey(null);
@@ -1636,7 +1640,7 @@ function vm(f) {
   else if (statusKey === 'landed') mid = V ? `Landed in ${V[1] || f.diverted_to}${assumedLanded ? ' (est.)' : ''}` : assumedLanded ? 'Landed (est.)' : 'Landed';
   else if (statusKey === 'cancelled') mid = '';
   else if (departsIn != null && departsIn > 0 && departsIn < 24 * 60) mid = `Departs in ${dur(departsIn)}`;
-  else if (notOff) mid = `Yet to take off · ${dur(-departsIn)} past ${fmt(dep)}`;
+  else if (notOff) mid = `Yet to take off · ${dur(-departsIn)} past ${fmt(dep, oTz)}`;
   else if (departsIn != null && departsIn <= 0) mid = 'Yet to take off';
 
   // Shown arrival: a plane still on the ground after its departure time can't arrive before now + flight length.
@@ -1645,9 +1649,10 @@ function vm(f) {
     const earliest = now + (Date.parse(f.sched_in) - Date.parse(f.sched_out));
     if (earliest > Date.parse(arr)) arrShown = new Date(Math.ceil(earliest / 60000) * 60000).toISOString();
   }
-  const local = [];
-  if (dep && oTz !== IST) local.push(`Departs ${fmt(dep, oTz)} local time in ${oCity}`);
-  if (arrShown && dTz !== IST) local.push(`Arrives ${fmt(arrShown, dTz)} local time in ${dCity}`);
+  // Times are shown in each airport's local time; for airports outside India, IST goes underneath in brackets.
+  const dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+  const plusOf = (n) => (n > 0 ? `+${n}` : n < 0 ? `${n}` : '');
+  const intl = oTz !== IST || dTz !== IST;
 
   const depKey = dep ? dayKey(dep) : f.flight_date;
   const today = todayKey();
@@ -1667,16 +1672,19 @@ function vm(f) {
   const tags = [];
   const ch = f.changes || {};
   if (!f.act_out && !['cancelled', 'landed'].includes(statusKey)) {
-    if (delay >= 15) tags.push({ kind: 'delay', text: `+${dur(delay)} · now ${fmt(f.est_out)}`, at: (ch.est_out && ch.est_out.at) || f.checked_at || '' });
-    else if (ch.est_out && ch.est_out.from && Math.abs(Date.parse(ch.est_out.to) - Date.parse(ch.est_out.from)) >= 10 * 60000) tags.push({ kind: 'time', text: `Time changed · now ${fmt(ch.est_out.to)}`, at: ch.est_out.at });
+    if (delay >= 15) tags.push({ kind: 'delay', text: `+${dur(delay)} · now ${fmt(f.est_out, oTz)}`, at: (ch.est_out && ch.est_out.at) || f.checked_at || '' });
+    else if (ch.est_out && ch.est_out.from && Math.abs(Date.parse(ch.est_out.to) - Date.parse(ch.est_out.from)) >= 10 * 60000) tags.push({ kind: 'time', text: `Time changed · now ${fmt(ch.est_out.to, oTz)}`, at: ch.est_out.at });
     if (ch.gate_out && ch.gate_out.from && ch.gate_out.to === f.gate_out) tags.push({ kind: 'gate', text: `Gate ${ch.gate_out.from} → ${ch.gate_out.to}`, at: ch.gate_out.at });
   }
   for (const t of tags) t.isNew = !!t.at && t.at > seenAt;
 
   return {
     f, id: f.id, fid: f.fid, key: f.key, code: pretty(f.ident), airline: f.airline || '', o: f.origin || '???', d: f.dest || '???', oCity, dCity, oTz, dTz,
-    dep, arr: arrShown, depText: fmt(dep), arrText: fmt(arrShown), plus: dep && arrShown && dayKey(arrShown) > dayKey(dep) ? '+1' : '',
-    statusKey, label, cls, delay, progress, mid, local, group, depKey, oPt, dPt, pos: loading ? null : pos, tags, notOff: loading ? false : notOff, loading, posChecked: f.pos_checked || null,
+    dep, arr: arrShown, depText: fmt(dep, oTz), arrText: fmt(arrShown, dTz), oZ: zl(oTz), dZ: zl(dTz), intl,
+    depIst: fmt(dep), arrIst: fmt(arrShown),
+    plus: dep && arrShown ? plusOf(dayDiff(dayKey(arrShown, dTz), dayKey(dep, oTz))) : '',
+    plusIst: dep && arrShown ? plusOf(dayDiff(dayKey(arrShown), dayKey(dep))) : '',
+    statusKey, label, cls, delay, progress, mid, group, depKey, oPt, dPt, pos: loading ? null : pos, tags, notOff: loading ? false : notOff, loading, posChecked: f.pos_checked || null,
     heading: pos && pos.estimated && dPt ? bearing([pos.lat, pos.lon], dPt) : f.pos_heading != null ? f.pos_heading : oPt && dPt ? bearing(oPt, dPt) : 0,
     track: f.track || [], travellers: f.people.map((x) => ({ ...personOf(f.fid, x.id), seat: x.seat })).filter((p) => p.id)
       .sort((a, b) => a.is_guest - b.is_guest || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
@@ -2011,7 +2019,7 @@ async function refreshOne(key) {
   if (!a) return 'Still looking for this flight';
   const msgs = [];
   if (before && a.status === 'cancelled' && before.status !== 'cancelled') msgs.push('Cancelled');
-  if (before && before.dep && bestDep(a) && Math.abs(Date.parse(bestDep(a)) - Date.parse(before.dep)) >= 60000 && !a.act_out_air) msgs.push(`Departure now ${fmt(bestDep(a))} (was ${fmt(before.dep)})`);
+  if (before && before.dep && bestDep(a) && Math.abs(Date.parse(bestDep(a)) - Date.parse(before.dep)) >= 60000 && !a.act_out_air) msgs.push(`Departure now ${fmt(bestDep(a), tzOf(a.origin))} (was ${fmt(before.dep, tzOf(a.origin))})`);
   if (before && a.gate_out && a.gate_out !== before.gate) msgs.push(`Gate ${a.gate_out}`);
   if (found) msgs.push('Location updated');
   if (msgs.length) return msgs.join(' · ');
@@ -2444,7 +2452,7 @@ function liveBox(v, { page = false, flight = null } = {}) {
   if (v.statusKey === 'cancelled') return '';
   if (v.statusKey === 'landed') {
     const f = v.f, landed = f.act_in;
-    const sub = [landed ? `at ${fmt(landed)} IST` : 'Not confirmed yet', f.baggage ? `Belt ${esc(f.baggage)}` : ''].filter(Boolean).join(' · ');
+    const sub = [landed ? `at ${fmt(landed, v.dTz)} ${v.dZ}` : 'Not confirmed yet', f.baggage ? `Belt ${esc(f.baggage)}` : ''].filter(Boolean).join(' · ');
     return `<div class="live landed"><div class="live-info"><div class="live-main"><span class="dot" aria-hidden="true"></span>${landed ? `Landed ${ago(landed)}` : 'Landed (est.)'}</div>
       <div class="live-sub">${sub}</div></div></div>`;
   }
@@ -2492,6 +2500,7 @@ function timeNote(v, side, long = false) {
   const f = v.f;
   const sched = side === 'dep' ? f.sched_out : f.sched_in;
   const shown = side === 'dep' ? v.dep : v.arr;
+  const tz = side === 'dep' ? v.oTz : v.dTz;
   if (!sched || !shown) return '';
   const basis = side === 'dep' ? (f.act_out && !f.act_out_air ? f.act_out : !f.act_out ? f.est_out || f.sched_out : f.est_out)
     : v.statusKey === 'landed' && !f.act_in ? null : shown; // an unconfirmed landing has no real arrival time to judge
@@ -2499,7 +2508,7 @@ function timeNote(v, side, long = false) {
   const waiting = side === 'dep' && !f.act_out && ['ok', 'delayed'].includes(v.statusKey) && basis && Date.now() > Date.parse(basis);
   const p = basis ? punct(sched, waiting ? new Date().toISOString() : basis) : null;
   const parts = [];
-  if (fmt(shown) !== fmt(sched)) parts.push(`<span class="sch">${long ? 'Scheduled' : 'Sched'} ${fmt(sched)}</span>`);
+  if (fmt(shown, tz) !== fmt(sched, tz)) parts.push(`<span class="sch">${long ? 'Scheduled' : 'Sched'} ${fmt(sched, tz)}</span>`);
   if (side === 'dep' && f.act_out_air && !p) parts.push('<span class="sch">take-off time</span>');
   if (p) parts.push(`<span class="pt ${p.kind}">${p.text}</span>`);
   return parts.join(long ? ' · ' : '');
@@ -2519,11 +2528,10 @@ function todayCard(v) {
     ${tagRow(v)}
     ${v.oPt && v.dPt ? `<div class="minimap" data-map="${v.fid}/${v.id}"></div>` : ''}
     ${v.dep ? `<div class="times">
-      <div><div class="lbl">${esc(v.o)} · ${esc(v.oCity)}</div><div class="t">${v.depText}<span class="z"> IST</span></div><div class="tnote">${timeNote(v, 'dep')}</div></div>
+      <div><div class="lbl">${esc(v.o)} · ${esc(v.oCity)}</div><div class="t">${v.depText}<span class="z"> ${v.oZ}</span></div>${v.oTz !== IST ? `<div class="ist">(${v.depIst} IST)</div>` : ''}<div class="tnote">${timeNote(v, 'dep')}</div></div>
       <div class="mid">${esc(v.mid)}</div>
-      <div style="text-align:right"><div class="lbl">${esc(v.dCity)} · ${esc(v.d)}</div><div class="t">${v.arrText}<span class="z"> IST ${v.plus}</span></div><div class="tnote">${timeNote(v, 'arr')}</div></div>
+      <div style="text-align:right"><div class="lbl">${esc(v.dCity)} · ${esc(v.d)}</div><div class="t">${v.arrText}<span class="z"> ${v.dZ} ${v.plus}</span></div>${v.dTz !== IST ? `<div class="ist">(${v.arrIst} IST${v.plusIst ? ' ' + v.plusIst : ''})</div>` : ''}<div class="tnote">${timeNote(v, 'arr')}</div></div>
     </div>` : `<div class="small-line" style="font-size:11px;font-weight:700">${esc(v.note)}</div>`}
-    ${v.local.map((l) => `<div class="small-line" style="text-align:right">${esc(l)}</div>`).join('')}
     ${over}</a>
     ${liveBox(v)}
     <a class="card-link" href="${href}"><div class="travellers">${t}</div></a></div>`;
@@ -2536,8 +2544,8 @@ function upcomingCard(v) {
     <div class="grow">
       <div class="h-row" style="justify-content:space-between"><span class="date-tag">${esc(dayLabel(v.depKey))}</span><span class="status ${v.cls}" style="font-size:11px;padding:4px 8px">${esc(v.statusKey === 'pending' ? (v.group === 'past' ? 'Past' : 'Saved') : v.label)}</span></div>
       <div class="route">${v.f.origin ? `${esc(v.o)} → ${esc(v.d)} ` : ''}<small>${esc(v.code)}</small> ${famTag(v)}</div>
-      <div style="font-size:11px;font-weight:700">${v.dep ? `${v.depText} – ${v.arrText} IST ${v.plus}` : esc(v.note)}</div>
-      ${v.local.map((l) => `<div class="small-line" style="margin-top:0">${esc(l)}</div>`).join('')}
+      <div style="font-size:11px;font-weight:700">${!v.dep ? esc(v.note) : v.intl ? `${v.depText} ${v.oZ} – ${v.arrText} ${v.dZ} ${v.plus}` : `${v.depText} – ${v.arrText} IST ${v.plus}`}</div>
+      ${v.dep && v.intl ? `<div class="ist" style="margin-top:0">(${v.depIst} – ${v.arrIst} IST${v.plusIst ? ' ' + v.plusIst : ''})</div>` : ''}
       ${tagRow(v)}
       <div class="h-row" style="margin-top:8px;gap:4px">${v.travellers.map((p) => avatar(p, 'sm')).join('')}<span class="muted" style="font-size:11px;font-weight:700;margin-left:4px">${names}</span></div>
     </div></a>`;
@@ -2651,12 +2659,12 @@ function renderDetail(fid, flid) {
   const depLbl = flight.act_out || ['air', 'landed', 'diverted'].includes(v.statusKey) ? 'Departed' : 'Departs', arrLbl = flight.act_in ? 'Landed' : 'Arrives';
   const lateBy = flight.sched_out && v.dep ? Math.round((Date.parse(v.dep) - Date.parse(flight.sched_out)) / 60000) : 0;
   const headline = v.statusKey === 'air' ? (v.mid.includes('lands in') ? 'Lands in ' + v.mid.split('lands in ')[1] : 'Landing now')
-    : v.statusKey === 'landed' ? (flight.act_in ? `Landed at ${fmt(flight.act_in)} IST` : 'Landed (not confirmed yet)')
+    : v.statusKey === 'landed' ? (flight.act_in ? `Landed at ${fmt(flight.act_in, v.dTz)} ${v.dZ}` : 'Landed (not confirmed yet)')
     : v.statusKey === 'cancelled' ? 'This flight was cancelled'
     : v.dep ? (v.mid || `Departs ${dayLabel(v.depKey)}`) : v.note;
   const ch = flight.changes || {};
   const timeChanged = !flight.act_out && lateBy >= 5;
-  const depSub = timeChanged ? `<s>${fmt(flight.sched_out)}</s> ${timeNote(v, 'dep', true).replace(/^Scheduled [0-9:]+ · /, '')}` : timeNote(v, 'dep', true);
+  const depSub = timeChanged ? `<s>${fmt(flight.sched_out, v.oTz)}</s> ${timeNote(v, 'dep', true).replace(/^<span class="sch">Scheduled [0-9:]+<\/span> · /, '')}` : timeNote(v, 'dep', true);
   const gateChanged = ch.gate_out && ch.gate_out.from && ch.gate_out.to === flight.gate_out;
   const gateHtml = flight.gate_out ? (gateChanged ? `Gate <s>${esc(ch.gate_out.from)}</s> <b class="chg-text">${esc(flight.gate_out)}</b>` : 'Gate ' + esc(flight.gate_out)) : '';
   const famLabel = multi() ? ` · ${esc(f.name)}` : '';
@@ -2679,13 +2687,13 @@ function renderDetail(fid, flid) {
         ${v.statusKey === 'air' ? `<div style="font-weight:800;color:var(--accent-text)">${Math.round(v.progress * 100)}%</div>` : ''}</div>
       ${['air', 'landed'].includes(v.statusKey) ? `<div class="progress"><div style="width:${Math.round(v.progress * 100)}%"></div></div>` : ''}
       ${v.dep ? `<div class="grid2">
-        <div><div class="k">${depLbl} · ${esc(v.o)}</div><div class="v ${timeChanged ? 'chg-text' : ''}">${v.depText} <span style="font-size:11px" class="muted">IST</span></div>
+        <div><div class="k">${depLbl} · ${esc(v.o)}</div><div class="v ${timeChanged ? 'chg-text' : ''}">${v.depText} <span style="font-size:11px" class="muted">${v.oZ}</span></div>
+          ${v.oTz !== IST ? `<div class="ist">(${v.depIst} IST)</div>` : ''}
           <div class="muted" style="font-size:11px">${depSub}</div>
-          ${v.oTz !== IST ? `<div class="muted" style="font-size:11px">${fmt(v.dep, v.oTz)} local time</div>` : ''}
           <div style="font-size:11px;font-weight:800;margin-top:6px">${[flight.terminal_out && 'Terminal ' + esc(flight.terminal_out), gateHtml].filter(Boolean).join(' · ')}</div></div>
-        <div style="text-align:right"><div class="k">${arrLbl} · ${esc(v.d)}</div><div class="v">${v.arrText} <span style="font-size:11px" class="muted">IST ${v.plus}</span></div>
+        <div style="text-align:right"><div class="k">${arrLbl} · ${esc(v.d)}</div><div class="v">${v.arrText} <span style="font-size:11px" class="muted">${v.dZ} ${v.plus}</span></div>
+          ${v.dTz !== IST && v.arr ? `<div class="ist">(${v.arrIst} IST${v.plusIst ? ' ' + v.plusIst : ''})</div>` : ''}
           <div class="muted" style="font-size:11px">${timeNote(v, 'arr', true)}</div>
-          ${v.dTz !== IST && v.arr ? `<div class="muted" style="font-size:11px">${fmt(v.arr, v.dTz)} local time</div>` : ''}
           <div style="font-size:11px;font-weight:800;margin-top:6px">${[flight.terminal_in && 'Terminal ' + esc(flight.terminal_in), flight.baggage && 'Belt ' + esc(flight.baggage)].filter(Boolean).join(' · ')}</div></div>
       </div>` : ''}
       ${v.pos || flight.aircraft ? `<div class="stats">
@@ -2737,7 +2745,7 @@ function renderAdd() {
       <div><div class="h-row" style="justify-content:space-between;margin-bottom:8px"><span class="f-label" style="margin:0">Who's travelling?</span><span class="muted" style="font-size:11px;font-weight:800" id="picked-count">${pre.size ? pre.size + ' selected' : 'Pick at least one'}</span></div>
         <div class="people-pick">${picks}<a class="pick add" href="#/people?from=add">${ICON.plus}New person</a></div></div>
       <button class="btn primary block" type="submit" id="add-btn">Add flight</button>
-      <div class="muted" style="font-size:11px;font-weight:700;text-align:center;margin-top:-6px">Route and times are filled in automatically, in IST.</div>
+      <div class="muted" style="font-size:11px;font-weight:700;text-align:center;margin-top:-6px">Route and times are filled in automatically, in each airport's local time.</div>
     </form>
     <div style="padding:24px 0">
       <div class="f-label" style="margin-bottom:10px">Already checked in? Use the boarding pass</div>
@@ -2900,7 +2908,7 @@ function personLine(fid, p) {
   if (air) return `<span class="s" style="color:var(--air-fg)">Flying now · ${esc(air.code)} to ${esc(air.dCity)}</span>`;
   const next = vs.filter((v) => !['landed', 'cancelled'].includes(v.statusKey)).sort((a, b) => (a.dep || a.depKey).localeCompare(b.dep || b.depKey))[0];
   if (!next) return `<span class="s">No upcoming flights</span>`;
-  const when = next.depKey === todayKey() && next.dep ? `Today ${next.depText} IST` : dayLabel(next.depKey);
+  const when = next.depKey === todayKey() && next.dep ? `Today ${next.depText} ${next.oZ}` : dayLabel(next.depKey);
   const warn = next.statusKey === 'delayed' ? ' · delayed' : '';
   const r = next.f.origin ? ` · ${esc(next.o)} → ${esc(next.d)}` : ` · ${esc(next.code)}`;
   return `<span class="s" style="${warn ? 'color:var(--warn-fg)' : ''}">${p.is_guest ? 'Arriving' : 'Next'}: ${esc(when)}${r}${warn}</span>`;
@@ -3103,7 +3111,7 @@ function renderHow() {
       ${step(3, 'Follow it', 'Everyone in the family sees times, gates, delays and the plane on the map. Open the app to see where it is now.')}
       ${step(4, 'Turn on alerts', 'In Settings, allow alerts for delays, gate changes, take-off and landing.')}
     </div>
-    <p class="muted" style="font-size:12px;text-align:center;margin-top:14px">All times are shown in India time (IST).</p>
+    <p class="muted" style="font-size:12px;text-align:center;margin-top:14px">Times are in each airport's local time, with India time (IST) underneath for airports abroad.</p>
   </div>`;
 }
 
